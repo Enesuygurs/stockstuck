@@ -1,9 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: [
-    "./index.html",
-    "./src/**/*.{js,ts,jsx,tsx}",
-  ],
+  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   darkMode: 'class',
   theme: {
     extend: {
@@ -26,7 +23,7 @@ export default {
           redDark: '#5c1024',
           cyan: '#00f0ff',
           amber: '#f59e0b',
-        }
+        },
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
@@ -46,8 +43,8 @@ export default {
           '0%': { backgroundColor: 'rgba(255, 51, 102, 0.4)' },
           '100%': { backgroundColor: 'transparent' },
         },
-      }
+      },
     },
   },
   plugins: [],
-}
+};

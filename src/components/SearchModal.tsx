@@ -1,38 +1,56 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
-import { api } from '../services/api';
-import { SearchResultItem } from '../types/stock';
+import { api, isAbortError } from '../services/api';
+import { AssetType, SearchResultItem } from '../types/stock';
 import { Search, X, Sparkles, Building2, Globe2, Layers } from 'lucide-react';
+import { useT } from '../i18n';
+import common from '../i18n/locales/common';
+import messages from '../i18n/locales/search';
 
-const BIST_POPULAR = [
-  { symbol: 'THYAO.IS', name: 'Türk Hava Yolları', sector: 'Havacılık' },
-  { symbol: 'GARAN.IS', name: 'Garanti BBVA', sector: 'Bankacılık' },
-  { symbol: 'ASELS.IS', name: 'ASELSAN', sector: 'Savunma' },
-  { symbol: 'EREGL.IS', name: 'Erdemir', sector: 'Demir Çelik' },
-  { symbol: 'TUPRS.IS', name: 'Tüpraş', sector: 'Enerji' },
-  { symbol: 'ASTOR.IS', name: 'Astor Enerji', sector: 'Elektrik' },
+type SearchKey = keyof typeof messages.tr;
+
+interface PopularAsset {
+  symbol: string;
+  /** Brand / product name shown as-is; descriptive names use `nameKey` instead. */
+  name?: string;
+  nameKey?: SearchKey;
+  sector: SearchKey;
+}
+
+const BIST_POPULAR: PopularAsset[] = [
+  { symbol: 'THYAO.IS', name: 'Türk Hava Yolları', sector: 'sectorAviation' },
+  { symbol: 'GARAN.IS', name: 'Garanti BBVA', sector: 'sectorBanking' },
+  { symbol: 'ASELS.IS', name: 'ASELSAN', sector: 'sectorDefense' },
+  { symbol: 'EREGL.IS', name: 'Erdemir', sector: 'sectorSteel' },
+  { symbol: 'TUPRS.IS', name: 'Tüpraş', sector: 'sectorEnergy' },
+  { symbol: 'ASTOR.IS', name: 'Astor Enerji', sector: 'sectorElectricity' },
 ];
 
-const US_POPULAR = [
-  { symbol: 'NVDA', name: 'NVIDIA', sector: 'Yapay Zeka & Çip' },
-  { symbol: 'AAPL', name: 'Apple', sector: 'Teknoloji' },
-  { symbol: 'MSFT', name: 'Microsoft', sector: 'Bulut & AI' },
-  { symbol: 'TSLA', name: 'Tesla', sector: 'Otomotiv & Enerji' },
-  { symbol: 'PLTR', name: 'Palantir', sector: 'Yapay Zeka Yazılım' },
-  { symbol: 'AMZN', name: 'Amazon', sector: 'E-Ticaret & Bulut' },
+const US_POPULAR: PopularAsset[] = [
+  { symbol: 'NVDA', name: 'NVIDIA', sector: 'sectorAiChips' },
+  { symbol: 'AAPL', name: 'Apple', sector: 'sectorTech' },
+  { symbol: 'MSFT', name: 'Microsoft', sector: 'sectorCloudAi' },
+  { symbol: 'TSLA', name: 'Tesla', sector: 'sectorAutoEnergy' },
+  { symbol: 'PLTR', name: 'Palantir', sector: 'sectorAiSoftware' },
+  { symbol: 'AMZN', name: 'Amazon', sector: 'sectorEcommerceCloud' },
 ];
 
-const FUNDS_POPULAR = [
-  { symbol: 'SPY', name: 'S&P 500 ETF', sector: 'Geniş Piyasa' },
-  { symbol: 'QQQ', name: 'NASDAQ 100 ETF', sector: 'Teknoloji' },
-  { symbol: 'SMH', name: 'Yarı İletken ETF', sector: 'Çip Sektörü' },
-  { symbol: 'IBIT', name: 'Spot Bitcoin ETF', sector: 'Kripto Varlık' },
-  { symbol: 'THF.IS', name: 'Tera Portföy Hisse Fonu', sector: 'TEFAS Hisse' },
-  { symbol: 'AFT.IS', name: 'Ak Portföy Yeni Teknoloji', sector: 'Yabancı Hisse' },
+const FUNDS_POPULAR: PopularAsset[] = [
+  { symbol: 'SPY', name: 'S&P 500 ETF', sector: 'sectorBroadMarket' },
+  { symbol: 'QQQ', name: 'NASDAQ 100 ETF', sector: 'sectorTech' },
+  { symbol: 'SMH', nameKey: 'nameSemiconductorEtf', sector: 'sectorChips' },
+  { symbol: 'IBIT', name: 'Spot Bitcoin ETF', sector: 'sectorCrypto' },
+  { symbol: 'THF.IS', name: 'Tera Portföy Hisse Fonu', sector: 'sectorTefasEquity' },
+  { symbol: 'AFT.IS', name: 'Ak Portföy Yeni Teknoloji', sector: 'sectorForeignEquity' },
 ];
+
+const POPULAR_COUNT = BIST_POPULAR.length + US_POPULAR.length + FUNDS_POPULAR.length;
 
 export const SearchModal: React.FC = () => {
-  const { isSearchOpen, setIsSearchOpen, selectStock, language } = useApp();
+  const { isSearchOpen, setIsSearchOpen, selectStock } = useApp();
+  const t = useT(messages);
+  const tc = useT(common);
+  const assetName = (item: PopularAsset) => (item.nameKey ? t(item.nameKey) : item.name);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResultItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -55,24 +73,33 @@ export const SearchModal: React.FC = () => {
       return;
     }
 
+    // Each keystroke cancels the previous request so a slow, older response can
+    // never replace the results of the current query.
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const data = await api.search(query);
+        const data = await api.search(query, controller.signal);
+        if (controller.signal.aborted) return;
         setResults(data);
         setSelectedIndex(0);
       } catch (err) {
+        if (isAbortError(err)) return;
         console.warn('Search error:', err);
+        setResults([]);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }, 150);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [query]);
 
-  const handleSelect = (symbol: string) => {
-    selectStock(symbol);
+  const handleSelect = (symbol: string, type?: AssetType) => {
+    selectStock(symbol, type);
     setIsSearchOpen(false);
   };
 
@@ -81,14 +108,14 @@ export const SearchModal: React.FC = () => {
       setIsSearchOpen(false);
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIndex(prev => (results.length > 0 ? (prev + 1) % results.length : 0));
+      setSelectedIndex((prev) => (results.length > 0 ? (prev + 1) % results.length : 0));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setSelectedIndex(prev => (results.length > 0 ? (prev - 1 + results.length) % results.length : 0));
+      setSelectedIndex((prev) => (results.length > 0 ? (prev - 1 + results.length) % results.length : 0));
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (results.length > 0 && results[selectedIndex]) {
-        handleSelect(results[selectedIndex].symbol);
+        handleSelect(results[selectedIndex].symbol, results[selectedIndex].assetType);
       } else if (query.trim()) {
         handleSelect(query.trim().toUpperCase());
       }
@@ -115,14 +142,14 @@ export const SearchModal: React.FC = () => {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={language === 'tr' ? 'Hisse kodu, şirket adı veya fon arayın (Örn: NVDA, THYAO, MRVL, THF)...' : 'Search ticker symbol, company name or fund...'}
+            placeholder={t('placeholder')}
             className="w-full bg-transparent text-white placeholder-slate-500 text-base sm:text-lg outline-none font-medium"
           />
           {query && (
             <button
               onClick={() => setQuery('')}
               className="p-1.5 text-slate-400 hover:text-white mr-2 rounded-lg hover:bg-white/[0.04] transition"
-              title="Temizle"
+              title={t('clear')}
             >
               <X className="w-5 h-5" />
             </button>
@@ -138,19 +165,17 @@ export const SearchModal: React.FC = () => {
         {/* Quick Suggestions & Categories when input is empty */}
         {!query && (
           <div className="p-6 flex flex-col gap-5 overflow-y-auto">
-            
             {/* Header intro */}
             <div className="flex items-center justify-between pb-3">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-300 uppercase tracking-wider">
                 <Sparkles className="w-4 h-4 text-emerald-400" />
-                <span>{language === 'tr' ? 'Popüler & Hızlı Erişim Varlıkları' : 'Popular Assets & Quick Access'}</span>
+                <span>{t('popularTitle')}</span>
               </div>
-              <span className="text-xs text-slate-500 font-mono">18 Seçkin Varlık</span>
+              <span className="text-xs text-slate-500 font-mono">{t('featuredCount', { count: POPULAR_COUNT })}</span>
             </div>
 
             {/* 3 Soft Flat Columns */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              
               {/* Column 1: BIST 100 */}
               <div className="flex flex-col gap-2 bg-[#0e1420] p-4 rounded-xl">
                 <div className="flex items-center justify-between pb-2.5">
@@ -164,7 +189,7 @@ export const SearchModal: React.FC = () => {
                   {BIST_POPULAR.map((item) => (
                     <button
                       key={item.symbol}
-                      onClick={() => handleSelect(item.symbol)}
+                      onClick={() => handleSelect(item.symbol, 'stock')}
                       className="flex items-center justify-between p-2.5 rounded-lg bg-[#141b27] hover:bg-[#182030] text-slate-300 text-xs transition group text-left"
                     >
                       <div className="flex items-center gap-2.5">
@@ -175,12 +200,10 @@ export const SearchModal: React.FC = () => {
                           <span className="font-mono font-black text-white text-sm block leading-none group-hover:text-emerald-400 transition">
                             {item.symbol.replace('.IS', '')}
                           </span>
-                          <span className="text-slate-400 text-[11px] truncate max-w-[120px] block mt-0.5">
-                            {item.name}
-                          </span>
+                          <span className="text-slate-400 text-[11px] truncate max-w-[120px] block mt-0.5">{assetName(item)}</span>
                         </div>
                       </div>
-                      <span className="text-[10px] text-slate-400 font-sans">{item.sector}</span>
+                      <span className="text-[10px] text-slate-400 font-sans">{t(item.sector)}</span>
                     </button>
                   ))}
                 </div>
@@ -191,7 +214,7 @@ export const SearchModal: React.FC = () => {
                 <div className="flex items-center justify-between pb-2.5">
                   <div className="flex items-center gap-2">
                     <Globe2 className="w-4 h-4 text-cyan-400" />
-                    <span className="text-xs font-bold text-slate-200 uppercase tracking-wide">NASDAQ Devleri</span>
+                    <span className="text-xs font-bold text-slate-200 uppercase tracking-wide">{t('nasdaqGiants')}</span>
                   </div>
                   <span className="text-[10px] font-mono font-bold text-cyan-400 bg-cyan-400/10 px-2 py-0.5 rounded">US</span>
                 </div>
@@ -199,7 +222,7 @@ export const SearchModal: React.FC = () => {
                   {US_POPULAR.map((item) => (
                     <button
                       key={item.symbol}
-                      onClick={() => handleSelect(item.symbol)}
+                      onClick={() => handleSelect(item.symbol, 'stock')}
                       className="flex items-center justify-between p-2.5 rounded-lg bg-[#141b27] hover:bg-[#182030] text-slate-300 text-xs transition group text-left"
                     >
                       <div className="flex items-center gap-2.5">
@@ -210,12 +233,10 @@ export const SearchModal: React.FC = () => {
                           <span className="font-mono font-black text-white text-sm block leading-none group-hover:text-emerald-400 transition">
                             {item.symbol}
                           </span>
-                          <span className="text-slate-400 text-[11px] truncate max-w-[120px] block mt-0.5">
-                            {item.name}
-                          </span>
+                          <span className="text-slate-400 text-[11px] truncate max-w-[120px] block mt-0.5">{assetName(item)}</span>
                         </div>
                       </div>
-                      <span className="text-[10px] text-slate-400 font-sans">{item.sector}</span>
+                      <span className="text-[10px] text-slate-400 font-sans">{t(item.sector)}</span>
                     </button>
                   ))}
                 </div>
@@ -226,15 +247,17 @@ export const SearchModal: React.FC = () => {
                 <div className="flex items-center justify-between pb-2.5">
                   <div className="flex items-center gap-2">
                     <Layers className="w-4 h-4 text-emerald-400" />
-                    <span className="text-xs font-bold text-slate-200 uppercase tracking-wide">Fon & ETF'ler</span>
+                    <span className="text-xs font-bold text-slate-200 uppercase tracking-wide">{t('fundsEtfs')}</span>
                   </div>
-                  <span className="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-400/10 px-2 py-0.5 rounded">TEFAS / ETF</span>
+                  <span className="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-400/10 px-2 py-0.5 rounded">
+                    TEFAS / ETF
+                  </span>
                 </div>
                 <div className="flex flex-col gap-1.5">
                   {FUNDS_POPULAR.map((item) => (
                     <button
                       key={item.symbol}
-                      onClick={() => handleSelect(item.symbol)}
+                      onClick={() => handleSelect(item.symbol, 'fund')}
                       className="flex items-center justify-between p-2.5 rounded-lg bg-[#141b27] hover:bg-[#182030] text-slate-300 text-xs transition group text-left"
                     >
                       <div className="flex items-center gap-2.5">
@@ -245,17 +268,14 @@ export const SearchModal: React.FC = () => {
                           <span className="font-mono font-black text-white text-sm block leading-none group-hover:text-emerald-400 transition">
                             {item.symbol.replace('.IS', '')}
                           </span>
-                          <span className="text-slate-400 text-[11px] truncate max-w-[120px] block mt-0.5">
-                            {item.name}
-                          </span>
+                          <span className="text-slate-400 text-[11px] truncate max-w-[120px] block mt-0.5">{assetName(item)}</span>
                         </div>
                       </div>
-                      <span className="text-[10px] text-slate-400 font-sans">{item.sector}</span>
+                      <span className="text-[10px] text-slate-400 font-sans">{t(item.sector)}</span>
                     </button>
                   ))}
                 </div>
               </div>
-
             </div>
           </div>
         )}
@@ -266,51 +286,52 @@ export const SearchModal: React.FC = () => {
             {loading ? (
               <div className="py-16 text-center text-slate-400 text-sm animate-pulse flex flex-col items-center justify-center gap-3">
                 <Search className="w-8 h-8 text-emerald-400 animate-spin" />
-                <span>Piyasalar taranıyor...</span>
+                <span>{t('searching')}</span>
               </div>
             ) : results.length > 0 ? (
               results.map((item, index) => {
                 const isSelected = index === selectedIndex;
-                const isBist = item.symbol.endsWith('.IS');
-                const isTefas = !isBist && (item.exchange === 'TEFAS' || item.symbol.length === 3);
+                const isTefas = item.assetType === 'fund' && (item.exchange === 'TEFAS' || /^[A-Z0-9]{3}\.IS$/.test(item.symbol));
+                const isBist = !isTefas && item.symbol.endsWith('.IS');
 
                 return (
                   <div
-                    key={item.symbol}
-                    onClick={() => handleSelect(item.symbol)}
+                    key={`${item.symbol}-${item.assetType}`}
+                    onClick={() => handleSelect(item.symbol, item.assetType)}
                     onMouseEnter={() => setSelectedIndex(index)}
                     className={`flex items-center justify-between p-3.5 rounded-xl cursor-pointer transition ${
-                      isSelected
-                        ? 'bg-[#182030] text-white shadow-sm'
-                        : 'hover:bg-[#141b27] text-slate-200'
+                      isSelected ? 'bg-[#182030] text-white shadow-sm' : 'hover:bg-[#141b27] text-slate-200'
                     }`}
                   >
                     <div className="flex items-center gap-3">
-                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-black text-xs ${
-                        isSelected ? 'bg-emerald-600 text-white' : 'bg-[#222d42] text-slate-100'
-                      }`}>
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-black text-xs ${
+                          isSelected ? 'bg-emerald-600 text-white' : 'bg-[#222d42] text-slate-100'
+                        }`}
+                      >
                         {item.symbol.replace('.IS', '').substring(0, 3)}
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono font-black text-white text-base">
-                            {item.symbol.replace('.IS', '')}
-                          </span>
-                          <span className={`text-[10px] px-2 py-0.5 rounded font-mono font-bold ${
-                            isBist ? 'bg-amber-500/20 text-amber-300' :
-                            isTefas ? 'bg-emerald-500/20 text-emerald-300' : 'bg-cyan-500/20 text-cyan-300'
-                          }`}>
-                            {item.exchange || (isBist ? 'BIST' : 'NASDAQ')}
+                          <span className="font-mono font-black text-white text-base">{item.symbol.replace('.IS', '')}</span>
+                          <span
+                            className={`text-[10px] px-2 py-0.5 rounded font-mono font-bold ${
+                              isBist
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : isTefas
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-cyan-500/20 text-cyan-300'
+                            }`}
+                          >
+                            {item.exchange || (isBist ? 'BIST' : isTefas ? 'TEFAS' : item.assetType.toUpperCase())}
                           </span>
                         </div>
-                        <span className="text-xs text-slate-400 font-sans font-medium block mt-0.5">
-                          {item.name}
-                        </span>
+                        <span className="text-xs text-slate-400 font-sans font-medium block mt-0.5">{item.name}</span>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-400">
-                      <span>Seç</span>
+                      <span>{t('select')}</span>
                       <span className="px-2 py-1 bg-[#121824] rounded-lg text-[11px]">↵</span>
                     </div>
                   </div>
@@ -319,8 +340,8 @@ export const SearchModal: React.FC = () => {
             ) : (
               <div className="py-16 text-center text-slate-400 text-sm flex flex-col items-center justify-center gap-2">
                 <Search className="w-8 h-8 text-slate-600 mb-1" />
-                <span>"{query}" aramasına uygun hisse veya fon bulunamadı.</span>
-                <span className="text-xs text-slate-500">Doğrudan Enter'a basarak grafiği açabilirsiniz.</span>
+                <span>{t('noResults', { query })}</span>
+                <span className="text-xs text-slate-500">{t('enterHint')}</span>
               </div>
             )}
           </div>
@@ -332,20 +353,20 @@ export const SearchModal: React.FC = () => {
             <span className="flex items-center gap-1.5">
               <kbd className="px-1.5 py-0.5 bg-[#182030] rounded text-[10px] font-mono text-slate-300">↑</kbd>
               <kbd className="px-1.5 py-0.5 bg-[#182030] rounded text-[10px] font-mono text-slate-300">↓</kbd>
-              <span>Gezin</span>
+              <span>{t('navigate')}</span>
             </span>
             <span className="flex items-center gap-1.5">
               <kbd className="px-2 py-0.5 bg-[#182030] rounded text-[10px] font-mono text-slate-300">Enter</kbd>
-              <span>Seç & Aç</span>
+              <span>{t('selectOpen')}</span>
             </span>
             <span className="flex items-center gap-1.5">
               <kbd className="px-1.5 py-0.5 bg-[#182030] rounded text-[10px] font-mono text-slate-300">Esc</kbd>
-              <span>Kapat</span>
+              <span>{tc('close')}</span>
             </span>
           </div>
           <div className="flex items-center gap-2 font-mono text-xs">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span className="text-emerald-400 font-bold">BIST & NASDAQ Canlı Arama</span>
+            <span className="text-emerald-400 font-bold">{t('liveSearch')}</span>
           </div>
         </div>
       </div>

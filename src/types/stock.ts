@@ -1,44 +1,58 @@
+// ==========================================
+// MARKET DATA (mirrors server/services/*)
+// Values the upstream source does not provide are `null`; render them as "-".
+// ==========================================
+export type AssetType = 'stock' | 'fund' | 'commodity' | 'forex' | 'crypto' | 'index';
+export type DataSource = 'yahoo' | 'tefas' | 'derived';
+
 export interface StockQuote {
   symbol: string;
   shortName: string;
   longName: string;
   trName?: string;
+  name?: string;
+  assetType?: AssetType;
   currency: string;
   exchange: string;
   price: number;
-  change: number;
-  changePercent: number;
-  previousClose: number;
-  dayHigh: number;
-  dayLow: number;
-  fiftyTwoWeekHigh: number;
-  fiftyTwoWeekLow: number;
-  volume: number;
-  marketCap: number;
+  change: number | null;
+  changePercent: number | null;
+  previousClose: number | null;
+  dayHigh: number | null;
+  dayLow: number | null;
+  fiftyTwoWeekHigh: number | null;
+  fiftyTwoWeekLow: number | null;
+  volume: number | null;
+  /** Static reference value from the local database (approximate), or null. */
+  marketCap: number | null;
+  marketCapApprox?: boolean;
   timestamp: number;
   sector?: string;
-  subSector?: string;
+  subSector?: string | null;
   category?: string;
-  manager?: string;
-  fee?: string;
-  risk?: number;
+  unit?: string;
+  descriptionTr?: string;
+  manager?: string | null;
+  fee?: string | null;
+  risk?: number | null;
   pricingType?: 'DAILY_NAV' | 'REALTIME';
   navDate?: string;
-  investorCount?: number;
   returns?: TefasReturns;
+  dataSource?: DataSource;
+  /** True when the live refresh failed and the last good value is shown. */
+  stale?: boolean;
 }
 
 export interface TefasReturns {
-  return1w: number;
-  return1m: number;
-  return3m: number;
-  return6m: number;
-  returnYtd: number;
-  return1y: number;
+  return1w?: number | null;
+  return1m: number | null;
+  return3m: number | null;
+  return6m: number | null;
+  returnYtd: number | null;
+  return1y: number | null;
   return3y: number | null;
   return5y: number | null;
-  categoryRank?: string;
-  categoryAvg1m?: number;
+  categoryRank?: string | null;
 }
 
 export interface MarketIndexItem extends StockQuote {
@@ -52,22 +66,29 @@ export interface Candle {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  /** null for daily-NAV funds (TEFAS publishes no volume). */
+  volume: number | null;
 }
 
 export interface ChartDataResponse {
   success: boolean;
   symbol: string;
-  meta: any;
+  currency: string;
+  assetType: AssetType;
+  pricingType: 'DAILY_NAV' | 'REALTIME';
+  dataSource: DataSource;
+  previousClose: number | null;
   range: string;
   interval: string;
   candlesCount: number;
   candles: Candle[];
-}
-
-export interface TechnicalIndicatorValue {
-  value: number;
-  signal: string;
+  meta: {
+    symbol: string;
+    currency: string;
+    chartPreviousClose: number | null;
+    previousClose: number | null;
+    regularMarketPrice: number | null;
+  };
 }
 
 export interface MovingAverageItem {
@@ -87,72 +108,47 @@ export interface PivotPoints {
   s3: number;
 }
 
+export type TechnicalRating = 'GÜÇLÜ AL' | 'AL' | 'NÖTR' | 'SAT' | 'GÜÇLÜ SAT';
+export type TechnicalRatingEn = 'STRONG BUY' | 'BUY' | 'NEUTRAL' | 'SELL' | 'STRONG SELL';
+
 export interface TechnicalAnalysisData {
+  /** 0-100. Bands: >=80 strong buy, >=60 buy, >40 neutral, >20 sell, else strong sell. */
   score: number;
-  rating: 'GÜÇLÜ AL' | 'AL' | 'NÖTR' | 'SAT' | 'GÜÇLÜ SAT';
-  ratingEn: 'STRONG BUY' | 'BUY' | 'NEUTRAL' | 'SELL' | 'STRONG SELL';
-  ratingColor: string;
-  badgeBg: string;
+  rating: TechnicalRating;
+  ratingEn: TechnicalRatingEn;
   currentPrice: number;
   indicators: {
-    rsi: TechnicalIndicatorValue;
-    macd: {
-      macd: number;
-      signal: number | string;
-      histogram: number;
-    };
-    stochastic: {
-      k: number;
-      d: number;
-      signal: string;
-    };
+    rsi: { value: number | null; signal: string };
+    macd: { macd: number | null; signalLine: number | null; histogram: number | null; signal: string };
+    stochastic: { k: number | null; d: number | null; signal: string };
     bollingerBands: {
-      upper: number;
-      middle: number;
-      lower: number;
-      bandwidth: number;
-      percentB: number;
+      upper: number | null;
+      middle: number | null;
+      lower: number | null;
+      bandwidth: number | null;
+      percentB: number | null;
     };
+    atr: number | null;
+    adx: number | null;
   };
   movingAverages: {
-    summary: { buy: number; sell: number };
+    summary: { buy: number; sell: number; neutral: number };
     list: MovingAverageItem[];
   };
   oscillators: {
     summary: { buy: number; sell: number; neutral: number };
   };
-  pivots: PivotPoints;
-  aiAnalysis: {
-    trend: string;
-    score: number;
-    rating: string;
-    breakoutTarget: number;
+  /** null for flat daily-NAV series (high = low = close). */
+  pivots: PivotPoints | null;
+  outlook: {
+    trend: 'UP' | 'DOWN' | 'SIDEWAYS';
+    isGoldenCross: boolean | null;
+    target: number;
     stopLoss: number;
-    riskReward: string;
-    isGoldenCross: boolean;
-    summaryTr: string;
+    riskReward: number;
+    textTr: string;
+    textEn: string;
   };
-}
-
-export interface OrderBookLevel {
-  price: number;
-  size: number;
-  total: number;
-}
-
-export interface OrderBookTrade {
-  time: string;
-  price: number;
-  size: number;
-  type: 'BUY' | 'SELL';
-}
-
-export interface OrderBookData {
-  symbol: string;
-  spread: number;
-  bids: OrderBookLevel[];
-  asks: OrderBookLevel[];
-  recentTrades: OrderBookTrade[];
 }
 
 export interface NewsItem {
@@ -160,7 +156,9 @@ export interface NewsItem {
   title: string;
   publisher: string;
   link: string;
-  time: string;
+  /** epoch ms, or null when the source gives no time */
+  publishedAt: number | null;
+  /** Keyword heuristic on the headline - not a model. */
   sentiment: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
 }
 
@@ -176,6 +174,7 @@ export interface HeatmapResponse {
   totalStocks: number;
   sectors: HeatmapSector[];
   stocks: StockQuote[];
+  missing: string[];
 }
 
 export interface SearchResultItem {
@@ -184,8 +183,39 @@ export interface SearchResultItem {
   exchange: string;
   sector: string;
   type: string;
+  assetType: AssetType;
 }
 
+export interface FundItem extends StockQuote {
+  name?: string;
+  nav?: number;
+}
+
+export type MacroCategory = 'FOREX' | 'COMMODITY' | 'CRYPTO' | 'BONDS';
+
+export interface MacroAssetItem extends StockQuote {
+  name?: string;
+  displayName: string;
+  category: MacroCategory;
+  unit: string;
+  descriptionTr?: string;
+  isHero?: boolean;
+}
+
+export interface MacroOverviewResponse {
+  success: boolean;
+  timestamp: number;
+  heroAssets: MacroAssetItem[];
+  categories: Record<MacroCategory, MacroAssetItem[]>;
+  assets: MacroAssetItem[];
+  /** TRY value of one unit; null when the live rate is unavailable. */
+  converterRates: Record<'TRY' | 'USD' | 'EUR' | 'GBP' | 'GRAM_ALTIN' | 'BTC' | 'ETH', number | null>;
+  missing: string[];
+}
+
+// ==========================================
+// PORTFOLIO
+// ==========================================
 export interface PortfolioPosition {
   symbol: string;
   shares: number;
@@ -205,64 +235,12 @@ export interface TradeHistoryItem {
   currency: string;
 }
 
-export interface FundItem extends StockQuote {
-  name?: string;
-  manager?: string;
-  fee?: string;
-  risk?: number;
-  category?: 'ETF' | 'TEFAS' | 'CRYPTO' | 'COMMODITY';
-  nav?: number;
-}
-
-export type MacroCategory = 'FOREX' | 'COMMODITY' | 'CRYPTO' | 'BONDS';
-
-export interface MacroAssetItem extends StockQuote {
-  name?: string;
-  displayName: string;
-  category: MacroCategory;
-  unit: string;
-  descriptionTr?: string;
-  isHero?: boolean;
-}
-
-export interface MacroOverviewResponse {
-  success: boolean;
-  timestamp: number;
-  heroAssets: MacroAssetItem[];
-  categories: {
-    FOREX: MacroAssetItem[];
-    COMMODITY: MacroAssetItem[];
-    CRYPTO: MacroAssetItem[];
-    BONDS: MacroAssetItem[];
-  };
-  assets: MacroAssetItem[];
-  converterRates: {
-    TRY: number;
-    USD: number;
-    EUR: number;
-    GBP: number;
-    GRAM_ALTIN: number;
-    BTC: number;
-    ETH: number;
-    [key: string]: number;
-  };
-}
-
 // ==========================================
-// 1. ALARMS & NOTIFICATIONS
+// ALARMS & NOTIFICATIONS
 // ==========================================
 export type AlertFrequency = 'ONCE' | 'HOURLY' | 'DAILY' | 'ALWAYS';
 
-export type AlertType =
-  | 'PRICE_TARGET'
-  | 'PRICE_ABOVE'
-  | 'PRICE_BELOW'
-  | 'RSI_OVERSOLD'
-  | 'RSI_OVERBOUGHT'
-  | 'CHANGE_PCT_ABOVE'
-  | 'CHANGE_PCT_BELOW'
-  | 'MACD_BULLISH'
-  | 'MACD_BEARISH';
+export type AlertType = 'PRICE_TARGET' | 'PRICE_ABOVE' | 'PRICE_BELOW';
 
 export interface StockAlert {
   id: string;
@@ -295,9 +273,6 @@ export interface AppNotification {
   currentValue?: number;
 }
 
-// ==========================================
-// 2. MULTIPLE WATCHLISTS
-// ==========================================
 export interface WatchlistGroup {
   id: string;
   name: string;
@@ -309,68 +284,243 @@ export interface WatchlistGroup {
 }
 
 // ==========================================
-// 3. MONEY FLOW & INSTITUTIONAL TAKAS
+// AI TRADING (mirrors server/ai/*)
 // ==========================================
-export interface InstitutionalBrokerFlow {
-  brokerName: string;
-  buyVolumeTRY: number;
-  sellVolumeTRY: number;
-  netVolumeTRY: number;
-  sharePercent: number;
-  type: 'BUYER' | 'SELLER';
-  logoColor?: string;
+export interface StrategyParams {
+  entryScore: number;
+  exitScore: number;
+  stopAtr: number;
+  targetAtr: number;
+  trailAtr: number;
+  riskPerTradePct: number;
+  maxPositionPct: number;
+  commissionPct: number;
+  slippagePct: number;
 }
 
-export interface MoneyFlowStockItem {
+export interface SignalReason {
+  impact: 'positive' | 'negative' | 'neutral';
+  tr: string;
+  en: string;
+}
+
+export interface QuantSignal {
+  action: 'BUY' | 'SELL' | 'HOLD';
+  /** -100..100 */
+  score: number;
+  previousScore: number | null;
+  /** 0..100 */
+  confidence: number;
+  price: number;
+  atr: number;
+  atrPercent: number;
+  rsi: number | null;
+  adx: number | null;
+  plan: { stop: number; target: number | null; riskReward: number | null; exampleShares: number };
+  components: { trend: number; momentum: number; meanReversion: number };
+  reasons: SignalReason[];
+  asOf: number;
+  bars: number;
+}
+
+export interface BacktestMetrics {
+  startEquity: number;
+  finalEquity: number;
+  totalReturnPct: number;
+  buyHoldReturnPct: number;
+  cagrPct: number;
+  maxDrawdownPct: number;
+  buyHoldMaxDrawdownPct: number;
+  sharpe: number | null;
+  sortino: number | null;
+  tradeCount: number;
+  winRatePct: number | null;
+  profitFactor: number | null;
+  avgTradePct: number | null;
+  bestTradePct: number | null;
+  worstTradePct: number | null;
+  exposurePct: number;
+  costPerSidePct: number;
+}
+
+export interface BacktestTrade {
+  entryTime: number;
+  exitTime: number;
+  entryPrice: number;
+  exitPrice: number;
+  shares: number;
+  pnl: number;
+  returnPct: number;
+  bars: number;
+  exitReason: 'STOP' | 'TARGET' | 'SIGNAL';
+}
+
+export interface BacktestResult {
+  symbol: string;
+  currency: string;
+  pricingType: 'DAILY_NAV' | 'REALTIME';
+  range: string;
+  sizing: 'full' | 'risk';
+  params: StrategyParams;
+  period: { from: number; to: number; bars: number; years: number };
+  metrics: BacktestMetrics;
+  openPosition: { entryPrice: number; entryTime: number; shares: number; stop: number; target: number | null; markPrice: number } | null;
+  trades: BacktestTrade[];
+  equityCurve: { time: number; equity: number; benchmark: number }[];
+}
+
+export interface SignalDetail {
   symbol: string;
   name: string;
-  trName?: string;
-  exchange: string;
   currency: string;
-  price: number;
-  changePercent: number;
-  netFlow: number; // Positive = inflow, Negative = outflow
-  totalVolumeTRY: number;
-  inflowVolume: number;
-  outflowVolume: number;
-  inflowRatio: number; // 0 - 100 percentage
-  largeBlockTradesCount: number;
-  institutionalPowerIndex: number; // 0 - 100
-  sector: string;
+  assetType: AssetType;
+  pricingType: 'DAILY_NAV' | 'REALTIME';
+  quote: StockQuote;
+  signal: QuantSignal;
+  backtest: { metrics: BacktestMetrics; period: BacktestResult['period'] } | null;
 }
 
-export interface BlockTradeItem {
-  id: string;
-  time: string;
+export interface ScanRow {
   symbol: string;
-  price: number;
-  shares: number;
-  totalValue: number;
+  name: string;
   currency: string;
+  assetType: AssetType;
+  price: number;
+  changePercent: number | null;
+  action: QuantSignal['action'];
+  score: number;
+  previousScore: number | null;
+  confidence: number;
+  components: QuantSignal['components'];
+  stop: number;
+  target: number | null;
+  atrPercent: number;
+  rsi: number | null;
+  topReasons: SignalReason[];
+}
+
+export interface LlmAnalysis {
+  stance: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
+  action: 'BUY' | 'HOLD' | 'SELL';
+  confidence: number;
+  timeHorizon: 'DAYS' | 'WEEKS' | 'MONTHS';
+  summary: string;
+  drivers: string[];
+  risks: string[];
+  agreesWithQuant: boolean;
+  dataQuality: 'GOOD' | 'LIMITED' | 'POOR';
+  model: string;
+  usage: { inputTokens: number | null; outputTokens: number | null };
+  generatedAt: number;
+}
+
+export interface AiStatus {
+  llm: { configured: boolean; model: string; effort: string };
+  defaults: StrategyParams;
+  trader: { enabled: boolean; running: boolean; lastRunAt: number | null };
+}
+
+// ---- Demo AI trader (mirrors server/ai/trader.js) ----------------------------------
+export type TraderTimeframe = '5m' | '15m' | '1h' | '1d';
+export type TraderCurrency = 'TRY' | 'USD';
+export type ExitReason = 'SIGNAL' | 'STOP' | 'TRAILING_STOP' | 'BREAKEVEN' | 'TARGET' | 'TIME' | 'AI_REVIEW' | 'MANUAL';
+
+export interface TraderPosition {
+  id: string;
+  symbol: string;
+  name: string;
+  currency: TraderCurrency;
+  shares: number;
+  entryPrice: number;
+  entryTime: number;
+  cost: number;
+  initialStop: number;
+  stop: number;
+  target: number | null;
+  atr: number;
+  highest: number;
+  lastPrice: number;
+  lastPriceAt: number;
+  entryScore: number;
+  dailyScore: number | null;
+  timeframe: TraderTimeframe;
+  breakEven: boolean;
+  llm: { approve: boolean; confidence: number; rationale: string } | null;
+  review: { action: 'HOLD' | 'CLOSE'; confidence: number; rationale: string; time: number } | null;
+}
+
+export interface TraderTrade {
+  id: string;
   side: 'BUY' | 'SELL';
-  broker?: string;
+  symbol: string;
+  currency: TraderCurrency;
+  shares: number;
+  price: number;
+  time: number;
+  reason: ExitReason;
+  score?: number;
+  pnl?: number;
+  returnPct?: number;
+  rMultiple?: number | null;
+  entryPrice?: number;
+  entryTime?: number;
+  holdMinutes?: number;
 }
 
-export interface SectorMoneyFlow {
-  sector: string;
-  netFlow: number;
-  inflowRatio: number;
-  stockCount: number;
+export interface TraderLogEntry {
+  time: number;
+  type: 'BUY' | 'SELL' | 'SKIP' | 'FILTER' | 'VETO' | 'REVIEW' | 'STOP_MOVED' | 'ERROR';
+  symbol?: string;
+  message?: string;
+  messageEn?: string;
+  score?: number;
+  price?: number;
+  pnl?: number;
+  shares?: number;
+  reason?: ExitReason;
+  reasons?: { tr: string; en: string }[];
 }
 
-export interface MoneyFlowData {
-  market: 'BIST' | 'US';
-  timestamp: number;
-  totalMarketInflow: number;
-  totalMarketOutflow: number;
-  netMarketFlow: number;
-  marketSentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
-  institutionalBuyRatio: number;
-  retailBuyRatio: number;
-  topInflowStocks: MoneyFlowStockItem[];
-  topOutflowStocks: MoneyFlowStockItem[];
-  topBrokers: InstitutionalBrokerFlow[];
-  blockTrades: BlockTradeItem[];
-  sectorFlows: SectorMoneyFlow[];
+export interface TraderConfig {
+  timeframe: TraderTimeframe;
+  intervalSeconds: number;
+  universe: string[];
+  maxOpenPositions: number;
+  cooldownMinutes: number;
+  startingCash: Record<TraderCurrency, number>;
+  risk: { dailyLossLimitPct: number; maxHoldMinutes: number; breakEvenAtR: number };
+  trendFilter: { enabled: boolean; minDailyScore: number };
+  llm: { confirmEntries: boolean; reviewPositions: boolean; reviewEveryMinutes: number };
+  params: StrategyParams;
 }
 
+export interface TraderSignalInfo {
+  action?: QuantSignal['action'];
+  score?: number;
+  confidence?: number;
+  price?: number;
+  currency?: string;
+  barTime?: number;
+  marketOpen?: boolean;
+  reasons?: { tr: string; en: string }[];
+  error?: string;
+  updatedAt: number;
+}
+
+export interface TraderState {
+  enabled: boolean;
+  running: boolean;
+  nextRunAt: number | null;
+  config: TraderConfig;
+  accounts: Record<TraderCurrency, { cash: number; dayStartEquity: number; day: string }>;
+  positions: TraderPosition[];
+  trades: TraderTrade[];
+  log: TraderLogEntry[];
+  equityHistory: { time: number; TRY: number; USD: number }[];
+  lastSignals: Record<string, TraderSignalInfo>;
+  lastRunAt: number | null;
+  lastError: string | null;
+  createdAt: number;
+  llm: AiStatus['llm'];
+  serverTime: number;
+}

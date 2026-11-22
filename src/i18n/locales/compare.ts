@@ -1,0 +1,43 @@
+import { defineMessages } from '../index';
+
+/** Asset comparison page. */
+export default defineMessages(
+  {
+    title: 'Varlık Karşılaştırma Laboratuvarı',
+    subtitle: 'Hisse, fon ve tüm varlıkların normalize getiri eğrilerini ortak zaman ekseninde karşılaştırın',
+    assets: 'Varlıklar:',
+    openDetail: '{symbol} detay sayfasına git',
+    remove: 'Karşılaştırmadan Kaldır',
+    inputPlaceholder: 'Örn: THYAO.IS, AAPL, AFT.IS',
+    inputTitle: 'Hisse, fon veya varlık sembolü girin (Örn: THYAO.IS, AFT.IS, NVDA)',
+    addToList: 'Listeye Ekle',
+    normalizedReturn: 'Normalize Getiri (%)',
+    baseline: 'Başlangıç = 0.0%',
+    hoverHint: 'Grafiğin üzerine gelerek tarihe göre getiri farklarını inceleyebilirsiniz.',
+    syncing: 'Grafikler senkronize ediliyor…',
+    metricsTitle: 'Detaylı Finansal Metrik Karşılaştırması',
+    colMetric: 'Finansal Metrik',
+    periodReturn: 'Dönem Getirisi ({timeframe})',
+    lastPrice: 'Anlık Fiyat',
+    dailyChangePct: 'Günlük Değişim %',
+  },
+  {
+    title: 'Asset Comparison Lab',
+    subtitle: 'Compare normalized return curves of stocks, funds and other assets on a shared timeline',
+    assets: 'Assets:',
+    openDetail: 'Open {symbol} details',
+    remove: 'Remove from comparison',
+    inputPlaceholder: 'e.g. THYAO.IS, AAPL, AFT.IS',
+    inputTitle: 'Enter a stock, fund or asset symbol (e.g. THYAO.IS, AFT.IS, NVDA)',
+    addToList: 'Add to list',
+    normalizedReturn: 'Normalized Return (%)',
+    baseline: 'Start = 0.0%',
+    hoverHint: 'Hover over the chart to compare returns on a given date.',
+    syncing: 'Syncing charts…',
+    metricsTitle: 'Detailed Financial Metrics Comparison',
+    colMetric: 'Metric',
+    periodReturn: 'Period Return ({timeframe})',
+    lastPrice: 'Last Price',
+    dailyChangePct: 'Daily Change %',
+  },
+);

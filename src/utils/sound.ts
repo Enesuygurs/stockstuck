@@ -23,7 +23,7 @@ export const playAlertChime = (type: 'ALERT' | 'SUCCESS' | 'WARNING' = 'ALERT') 
 
       osc2.frequency.setValueAtTime(261.63, now);
       osc2.frequency.exponentialRampToValueAtTime(329.63, now + 0.12);
-      osc2.frequency.exponentialRampToValueAtTime(392.00, now + 0.28);
+      osc2.frequency.exponentialRampToValueAtTime(392.0, now + 0.28);
 
       gain.gain.setValueAtTime(0.001, now);
       gain.gain.linearRampToValueAtTime(0.2, now + 0.04);

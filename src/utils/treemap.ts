@@ -27,13 +27,7 @@ function worst(row: number[], w: number): number {
   return Math.max((w2 * max) / s2, s2 / (w2 * min));
 }
 
-export function computeSquarifiedTreemap<T>(
-  items: TreemapItem<T>[],
-  x: number,
-  y: number,
-  w: number,
-  h: number
-): TreemapRect<T>[] {
+export function computeSquarifiedTreemap<T>(items: TreemapItem<T>[], x: number, y: number, w: number, h: number): TreemapRect<T>[] {
   if (items.length === 0 || w <= 0 || h <= 0) return [];
 
   // Sort items descending by value
@@ -42,7 +36,7 @@ export function computeSquarifiedTreemap<T>(
   const totalArea = w * h;
 
   // Normalized areas
-  const normalized = sorted.map(item => ({
+  const normalized = sorted.map((item) => ({
     item,
     area: (Math.max(1, item.value) / totalValue) * totalArea,
   }));

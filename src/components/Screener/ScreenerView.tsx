@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { api } from '../../services/api';
+import { api, isAbortError } from '../../services/api';
+import { formatPercent, formatPrice } from '../../utils/format';
 import { StockQuote } from '../../types/stock';
 import { useApp } from '../../context/AppContext';
+import { useT } from '../../i18n';
+import common from '../../i18n/locales/common';
+import messages from '../../i18n/locales/screener';
 import {
   ArrowUpDown,
   ArrowUp,
@@ -15,37 +19,56 @@ import {
   BarChart3,
   Layers,
   Globe,
-  Building2
+  Building2,
 } from 'lucide-react';
 
 type ScreenerFilterPreset = 'ALL' | 'GAINERS' | 'LOSERS' | 'VOLUME';
+type ScreenerKey = keyof typeof messages.tr;
 
 export const ScreenerView: React.FC = () => {
-  const { language, selectStock, formatNumber, isInWatchlist, toggleWatchlist } = useApp();
+  const { selectStock, formatNumber, isInWatchlist, toggleWatchlist } = useApp();
+  const t = useT(messages);
+  const tc = useT(common);
   const [market, setMarket] = useState<'ALL' | 'US' | 'BIST'>('ALL');
   const [filterPreset, setFilterPreset] = useState<ScreenerFilterPreset>('ALL');
   const [stocks, setStocks] = useState<StockQuote[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortField, setSortField] = useState<keyof StockQuote>('changePercent');
+  // null = keep the server's order (the preset's natural ranking)
+  const [sortField, setSortField] = useState<keyof StockQuote | null>(null);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-
-  const fetchScreener = async () => {
-    setLoading(true);
-    try {
-      const data = await api.getScreener(market, filterPreset);
-      setStocks(data);
-    } catch (err) {
-      console.warn('Screener error:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchScreener();
-    const interval = setInterval(fetchScreener, 15000);
-    return () => clearInterval(interval);
+    // A new preset means "show the preset's ranking", not the previous column sort.
+    setSortField(null);
+  }, [filterPreset]);
+
+  useEffect(() => {
+    let ctrl = new AbortController();
+    const load = async (showSpinner: boolean) => {
+      ctrl.abort();
+      ctrl = new AbortController();
+      const current = ctrl;
+      if (showSpinner) setLoading(true);
+      try {
+        const data = await api.getScreener(market, filterPreset, current.signal);
+        if (!current.signal.aborted) {
+          setStocks(data);
+          setError(null);
+        }
+      } catch (err) {
+        if (!isAbortError(err)) setError((err as Error).message);
+      } finally {
+        if (!current.signal.aborted) setLoading(false);
+      }
+    };
+    load(true);
+    const interval = setInterval(() => load(false), 15000);
+    return () => {
+      clearInterval(interval);
+      ctrl.abort();
+    };
   }, [market, filterPreset]);
 
   const handleSort = (field: keyof StockQuote) => {
@@ -69,48 +92,45 @@ export const ScreenerView: React.FC = () => {
   };
 
   const filteredStocks = useMemo(() => {
-    return stocks
-      .filter((s) => {
-        if (!searchQuery.trim()) return true;
-        const q = searchQuery.toLowerCase();
-        return (
-          s.symbol.toLowerCase().includes(q) ||
-          (s.shortName && s.shortName.toLowerCase().includes(q)) ||
-          (s.trName && s.trName.toLowerCase().includes(q)) ||
-          (s.sector && s.sector.toLowerCase().includes(q))
-        );
-      })
-      .sort((a, b) => {
-        const valA = a[sortField] || 0;
-        const valB = b[sortField] || 0;
-        if (typeof valA === 'string' && typeof valB === 'string') {
-          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
-        }
-        return sortOrder === 'asc' ? (valA as number) - (valB as number) : (valB as number) - (valA as number);
-      });
+    const q = searchQuery.trim().toLowerCase();
+    const rows = stocks.filter(
+      (s) =>
+        !q ||
+        s.symbol.toLowerCase().includes(q) ||
+        (s.shortName && s.shortName.toLowerCase().includes(q)) ||
+        (s.trName && s.trName.toLowerCase().includes(q)) ||
+        (s.sector && s.sector.toLowerCase().includes(q)),
+    );
+    if (!sortField) return rows;
+    return [...rows].sort((a, b) => {
+      const valA = a[sortField];
+      const valB = b[sortField];
+      // Unknown values always go last.
+      if (valA === null || valA === undefined) return 1;
+      if (valB === null || valB === undefined) return -1;
+      if (typeof valA === 'string' && typeof valB === 'string') {
+        return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+      }
+      return sortOrder === 'asc' ? (valA as number) - (valB as number) : (valB as number) - (valA as number);
+    });
   }, [stocks, searchQuery, sortField, sortOrder]);
 
-  const presets: { id: ScreenerFilterPreset; labelTr: string; labelEn: string; icon: React.ReactNode }[] = [
-    { id: 'ALL', labelTr: 'Tüm Hisseler', labelEn: 'All Stocks', icon: <Layers className="w-3.5 h-3.5" /> },
-    { id: 'GAINERS', labelTr: 'En Çok Yükselenler', labelEn: 'Top Gainers', icon: <TrendingUp className="w-3.5 h-3.5 text-emerald-400" /> },
-    { id: 'LOSERS', labelTr: 'En Çok Düşenler', labelEn: 'Top Losers', icon: <TrendingDown className="w-3.5 h-3.5 text-rose-400" /> },
-    { id: 'VOLUME', labelTr: 'Hacim Liderleri', labelEn: 'Volume Leaders', icon: <BarChart3 className="w-3.5 h-3.5 text-amber-400" /> },
+  const presets: { id: ScreenerFilterPreset; label: ScreenerKey; icon: React.ReactNode }[] = [
+    { id: 'ALL', label: 'presetAll', icon: <Layers className="w-3.5 h-3.5" /> },
+    { id: 'GAINERS', label: 'presetGainers', icon: <TrendingUp className="w-3.5 h-3.5 text-emerald-400" /> },
+    { id: 'LOSERS', label: 'presetLosers', icon: <TrendingDown className="w-3.5 h-3.5 text-rose-400" /> },
+    { id: 'VOLUME', label: 'presetVolume', icon: <BarChart3 className="w-3.5 h-3.5 text-amber-400" /> },
   ];
 
   return (
     <div className="w-full max-w-[1720px] mx-auto px-4 sm:px-6 py-6 flex flex-col gap-5">
-      
       {/* Top Header */}
       <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5 bg-[#101520] px-5 py-3.5 rounded-2xl shadow-lg">
         <div className="flex items-center gap-3">
           <SlidersHorizontal className="w-6 h-6 text-emerald-400 shrink-0" />
           <div className="flex flex-col justify-center">
-            <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight leading-none">
-              {language === 'tr' ? 'Hisse Tarayıcı & Filtreleme' : 'Stock Screener'}
-            </h1>
-            <p className="text-xs text-slate-400 mt-1 leading-tight">
-              {language === 'tr' ? 'Piyasadaki hisseleri performans ve hacim kriterlerine göre listeleyin' : 'Filter stocks by performance and volume'}
-            </p>
+            <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight leading-none">{t('title')}</h1>
+            <p className="text-xs text-slate-400 mt-1 leading-tight">{t('subtitle')}</p>
           </div>
         </div>
 
@@ -121,7 +141,7 @@ export const ScreenerView: React.FC = () => {
               className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition ${market === 'ALL' ? 'bg-[#222c3f] text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}`}
             >
               <Globe className="w-3.5 h-3.5 text-sky-400" />
-              <span>Tümü</span>
+              <span>{tc('all')}</span>
             </button>
             <button
               onClick={() => setMarket('US')}
@@ -149,13 +169,11 @@ export const ScreenerView: React.FC = () => {
               key={p.id}
               onClick={() => setFilterPreset(p.id)}
               className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition ${
-                filterPreset === p.id
-                  ? 'bg-[#1e2738] text-white shadow-sm font-extrabold'
-                  : 'text-slate-400 hover:text-slate-200'
+                filterPreset === p.id ? 'bg-[#1e2738] text-white shadow-sm font-extrabold' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               {p.icon}
-              <span>{language === 'tr' ? p.labelTr : p.labelEn}</span>
+              <span>{t(p.label)}</span>
             </button>
           ))}
         </div>
@@ -167,7 +185,7 @@ export const ScreenerView: React.FC = () => {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={language === 'tr' ? 'Tabloda hisse ara...' : 'Filter table...'}
+            placeholder={t('filterPlaceholder')}
             className="w-full bg-[#101520] hover:bg-[#141b27] focus:bg-[#182130] rounded-xl pl-9 pr-3 py-2 text-xs sm:text-sm text-white placeholder-slate-500 outline-none transition-colors"
           />
         </div>
@@ -180,30 +198,21 @@ export const ScreenerView: React.FC = () => {
             <thead className="bg-[#0e131d] text-slate-300 font-mono text-xs uppercase font-bold select-none">
               <tr>
                 <th className="py-3.5 px-4 w-10"></th>
-                <th
-                  onClick={() => handleSort('symbol')}
-                  className="py-3.5 px-4 cursor-pointer hover:text-white transition group"
-                >
+                <th onClick={() => handleSort('symbol')} className="py-3.5 px-4 cursor-pointer hover:text-white transition group">
                   <div className="flex items-center gap-1.5">
-                    <span>Sembol / Şirket</span>
+                    <span>{t('colSymbol')}</span>
                     {renderSortIcon('symbol')}
                   </div>
                 </th>
-                <th
-                  onClick={() => handleSort('price')}
-                  className="py-3.5 px-4 cursor-pointer hover:text-white transition group"
-                >
+                <th onClick={() => handleSort('price')} className="py-3.5 px-4 cursor-pointer hover:text-white transition group">
                   <div className="flex items-center gap-1.5">
-                    <span>Fiyat</span>
+                    <span>{tc('price')}</span>
                     {renderSortIcon('price')}
                   </div>
                 </th>
-                <th
-                  onClick={() => handleSort('changePercent')}
-                  className="py-3.5 px-4 cursor-pointer hover:text-white transition group"
-                >
+                <th onClick={() => handleSort('changePercent')} className="py-3.5 px-4 cursor-pointer hover:text-white transition group">
                   <div className="flex items-center gap-1.5">
-                    <span>Günlük Değişim</span>
+                    <span>{t('colDailyChange')}</span>
                     {renderSortIcon('changePercent')}
                   </div>
                 </th>
@@ -212,7 +221,7 @@ export const ScreenerView: React.FC = () => {
                   className="py-3.5 px-4 hidden md:table-cell cursor-pointer hover:text-white transition group"
                 >
                   <div className="flex items-center gap-1.5">
-                    <span>Günlük Aralık</span>
+                    <span>{tc('dayRange')}</span>
                     {renderSortIcon('dayHigh')}
                   </div>
                 </th>
@@ -221,7 +230,7 @@ export const ScreenerView: React.FC = () => {
                   className="py-3.5 px-4 hidden lg:table-cell cursor-pointer hover:text-white transition group"
                 >
                   <div className="flex items-center gap-1.5">
-                    <span>Hacim</span>
+                    <span>{tc('volume')}</span>
                     {renderSortIcon('volume')}
                   </div>
                 </th>
@@ -230,7 +239,7 @@ export const ScreenerView: React.FC = () => {
                   className="py-3.5 px-4 hidden xl:table-cell cursor-pointer hover:text-white transition group"
                 >
                   <div className="flex items-center gap-1.5">
-                    <span>Piyasa Değeri</span>
+                    <span>{tc('marketCap')}</span>
                     {renderSortIcon('marketCap')}
                   </div>
                 </th>
@@ -239,7 +248,7 @@ export const ScreenerView: React.FC = () => {
                   className="py-3.5 px-4 hidden sm:table-cell cursor-pointer hover:text-white transition group"
                 >
                   <div className="flex items-center gap-1.5">
-                    <span>Sektör</span>
+                    <span>{tc('sector')}</span>
                     {renderSortIcon('sector')}
                   </div>
                 </th>
@@ -251,78 +260,88 @@ export const ScreenerView: React.FC = () => {
               {loading && stocks.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-12 text-center text-slate-400">
-                    Hisseler taranıyor...
+                    {t('scanning')}
                   </td>
                 </tr>
-              ) : filteredStocks.map((stock) => {
-                const isBist = stock.symbol.endsWith('.IS');
-                const isPositive = stock.changePercent >= 0;
+              ) : error && stocks.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-12 text-center text-amber-300">
+                    {error}
+                  </td>
+                </tr>
+              ) : filteredStocks.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-12 text-center text-slate-500">
+                    {t('empty')}
+                  </td>
+                </tr>
+              ) : (
+                filteredStocks.map((stock) => {
+                  const isPositive = (stock.changePercent ?? 0) >= 0;
 
-                return (
-                  <tr
-                    key={stock.symbol}
-                    className="hover:bg-white/[0.03] transition cursor-pointer"
-                    onClick={() => selectStock(stock.symbol)}
-                  >
-                    <td className="py-4 px-4" onClick={(e) => { e.stopPropagation(); toggleWatchlist(stock.symbol); }}>
-                      <button className="text-slate-500 hover:text-amber-400 transition">
-                        <Star className={`w-4.5 h-4.5 ${isInWatchlist(stock.symbol) ? 'fill-amber-400 text-amber-400' : ''}`} />
-                      </button>
-                    </td>
-
-                    <td className="py-4 px-4">
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono font-black text-white text-base">
-                          {stock.symbol}
-                        </span>
-                        <span className="text-xs text-slate-300 font-medium truncate max-w-xs">
-                          {stock.trName || stock.shortName}
-                        </span>
-                      </div>
-                    </td>
-
-                    <td className="py-4 px-4 font-mono font-bold text-white text-base">
-                      {isBist ? '₺' : '$'}{stock.price ? stock.price.toFixed(2) : '-'}
-                    </td>
-
-                    <td className="py-4 px-4 font-mono font-bold text-sm">
-                      <span className={`px-2.5 py-1 rounded-lg ${isPositive ? 'text-emerald-400 bg-emerald-500/15' : 'text-rose-400 bg-rose-500/15'}`}>
-                        {isPositive ? '+' : ''}{stock.changePercent ? stock.changePercent.toFixed(2) : '0.00'}%
-                      </span>
-                    </td>
-
-                    <td className="py-4 px-4 font-mono text-slate-300 text-sm hidden md:table-cell">
-                      {stock.dayLow} - {stock.dayHigh}
-                    </td>
-
-                    <td className="py-4 px-4 font-mono text-slate-300 text-sm hidden lg:table-cell">
-                      {formatNumber(stock.volume)}
-                    </td>
-
-                    <td className="py-4 px-4 font-mono text-slate-300 text-sm hidden xl:table-cell">
-                      {formatNumber(stock.marketCap)}
-                    </td>
-
-                    <td className="py-4 px-4 text-slate-300 text-sm hidden sm:table-cell">
-                      {stock.sector || '-'}
-                    </td>
-
-                    <td className="py-4 px-4 text-right">
-                      <button
-                        onClick={() => selectStock(stock.symbol)}
-                        className="p-1.5 text-slate-400 hover:text-white rounded-lg transition"
+                  return (
+                    <tr
+                      key={stock.symbol}
+                      className="hover:bg-white/[0.03] transition cursor-pointer"
+                      onClick={() => selectStock(stock.symbol)}
+                    >
+                      <td
+                        className="py-4 px-4"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleWatchlist(stock.symbol);
+                        }}
                       >
-                        <ChevronRight className="w-5 h-5" />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
+                        <button className="text-slate-500 hover:text-amber-400 transition">
+                          <Star className={`w-4.5 h-4.5 ${isInWatchlist(stock.symbol) ? 'fill-amber-400 text-amber-400' : ''}`} />
+                        </button>
+                      </td>
+
+                      <td className="py-4 px-4">
+                        <div className="flex items-center gap-3">
+                          <span className="font-mono font-black text-white text-base">{stock.symbol}</span>
+                          <span className="text-xs text-slate-300 font-medium truncate max-w-xs">{stock.trName || stock.shortName}</span>
+                        </div>
+                      </td>
+
+                      <td className="py-4 px-4 font-mono font-bold text-white text-base">{formatPrice(stock.price, stock.currency)}</td>
+
+                      <td className="py-4 px-4 font-mono font-bold text-sm">
+                        <span
+                          className={`px-2.5 py-1 rounded-lg ${isPositive ? 'text-emerald-400 bg-emerald-500/15' : 'text-rose-400 bg-rose-500/15'}`}
+                        >
+                          {formatPercent(stock.changePercent)}
+                        </span>
+                      </td>
+
+                      <td className="py-4 px-4 font-mono text-slate-300 text-sm hidden md:table-cell">
+                        {stock.dayLow !== null && stock.dayHigh !== null
+                          ? `${formatPrice(stock.dayLow, stock.currency)} - ${formatPrice(stock.dayHigh, stock.currency)}`
+                          : '-'}
+                      </td>
+
+                      <td className="py-4 px-4 font-mono text-slate-300 text-sm hidden lg:table-cell">{formatNumber(stock.volume)}</td>
+
+                      <td className="py-4 px-4 font-mono text-slate-300 text-sm hidden xl:table-cell">{formatNumber(stock.marketCap)}</td>
+
+                      <td className="py-4 px-4 text-slate-300 text-sm hidden sm:table-cell">{stock.sector || '-'}</td>
+
+                      <td className="py-4 px-4 text-right">
+                        <button
+                          onClick={() => selectStock(stock.symbol)}
+                          className="p-1.5 text-slate-400 hover:text-white rounded-lg transition"
+                        >
+                          <ChevronRight className="w-5 h-5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </div>
-
     </div>
   );
 };

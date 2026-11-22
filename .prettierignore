@@ -1,0 +1,6 @@
+dist
+node_modules
+temp
+coverage
+package-lock.json
+server/data/runtime

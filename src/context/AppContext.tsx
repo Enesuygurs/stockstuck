@@ -1,26 +1,16 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { getAssetUrl } from '../utils/assetUrl';
-import {
-  PortfolioPosition,
-  TradeHistoryItem,
-  StockAlert,
-  AppNotification,
-  WatchlistGroup,
-  AlertType
-} from '../types/stock';
-import { api } from '../services/api';
+import { getAssetUrl, parseAssetRoute } from '../utils/assetUrl';
+import { detectInitialLanguage } from '../i18n';
+import { SyncStatus, useServerSync } from './useServerSync';
+import { formatCompact, formatPrice as formatPriceUtil, inferCurrency } from '../utils/format';
+import { PortfolioPosition, TradeHistoryItem, StockAlert, AppNotification, WatchlistGroup, AssetType } from '../types/stock';
+import { api, setApiLanguage } from '../services/api';
 import { playAlertChime } from '../utils/sound';
-import {
-  registerServiceWorker,
-  requestWebPushPermission,
-  sendWebPushNotification,
-  getWebPushPermission,
-  isWebPushSupported
-} from '../utils/webPush';
+import { registerServiceWorker, requestWebPushPermission, sendWebPushNotification, getWebPushPermission } from '../utils/webPush';
 
 export type Language = 'tr' | 'en';
-export type AppTab = 'heatmap' | 'macro' | 'funds' | 'screener' | 'compare' | 'portfolio' | 'stock-detail';
+export type AppTab = 'heatmap' | 'macro' | 'funds' | 'screener' | 'compare' | 'portfolio' | 'ai' | 'stock-detail';
 export type ChartType = 'candlestick' | 'line' | 'area';
 
 export interface ChartIndicators {
@@ -49,15 +39,15 @@ const DEFAULT_WATCHLIST_GROUPS: WatchlistGroup[] = [
     color: '#10b981',
     symbols: ['NVDA', 'THYAO.IS', 'AAPL', 'ASELS.IS', 'TSLA', 'GARAN.IS', 'PLTR'],
     createdAt: '2026-01-01',
-    isDefault: true
+    isDefault: true,
   },
   {
     id: 'wl_dividend',
     name: 'Temettü Hisselerim',
     icon: 'coins',
     color: '#38bdf8',
-    symbols: ['EREGL.IS', 'FROTO.IS', 'TUPRS.IS', 'KOZAL.IS', 'DOAS.IS', 'JNJ', 'KO'],
-    createdAt: '2026-01-02'
+    symbols: ['EREGL.IS', 'FROTO.IS', 'TUPRS.IS', 'TRALT.IS', 'DOAS.IS', 'JNJ', 'KO'],
+    createdAt: '2026-01-02',
   },
   {
     id: 'wl_growth',
@@ -65,7 +55,7 @@ const DEFAULT_WATCHLIST_GROUPS: WatchlistGroup[] = [
     icon: 'rocket',
     color: '#a855f7',
     symbols: ['NVDA', 'PLTR', 'AMD', 'MSFT', 'ASTOR.IS', 'MIATK.IS'],
-    createdAt: '2026-01-03'
+    createdAt: '2026-01-03',
   },
   {
     id: 'wl_bist',
@@ -73,7 +63,7 @@ const DEFAULT_WATCHLIST_GROUPS: WatchlistGroup[] = [
     icon: 'landmark',
     color: '#f59e0b',
     symbols: ['THYAO.IS', 'GARAN.IS', 'AKBNK.IS', 'BIMAS.IS', 'KCHOL.IS', 'SISE.IS', 'ASELS.IS'],
-    createdAt: '2026-01-04'
+    createdAt: '2026-01-04',
   },
   {
     id: 'wl_global',
@@ -81,76 +71,13 @@ const DEFAULT_WATCHLIST_GROUPS: WatchlistGroup[] = [
     icon: 'globe',
     color: '#06b6d4',
     symbols: ['AAPL', 'GOOGL', 'AMZN', 'META', 'TSLA', 'MSFT'],
-    createdAt: '2026-01-05'
-  }
+    createdAt: '2026-01-05',
+  },
 ];
 
-const DEFAULT_ALERTS: StockAlert[] = [
-  {
-    id: 'alert_1',
-    symbol: 'THYAO.IS',
-    name: 'Türk Hava Yolları',
-    type: 'PRICE_TARGET',
-    targetValue: 350,
-    initialPrice: 312,
-    frequency: 'ONCE',
-    isActive: true,
-    soundEnabled: true,
-    notes: '350 TL direnç hedefi',
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: 'alert_2',
-    symbol: 'GARAN.IS',
-    name: 'Garanti BBVA',
-    type: 'PRICE_TARGET',
-    targetValue: 140,
-    initialPrice: 118,
-    frequency: 'DAILY',
-    isActive: true,
-    soundEnabled: true,
-    notes: '140 TL hedef fiyat',
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: 'alert_3',
-    symbol: 'NVDA',
-    name: 'NVIDIA Corp',
-    type: 'PRICE_TARGET',
-    targetValue: 260,
-    initialPrice: 225,
-    frequency: 'HOURLY',
-    isActive: true,
-    soundEnabled: true,
-    notes: '260 $ hedefi',
-    createdAt: new Date().toISOString()
-  }
-];
-
-const DEFAULT_NOTIFICATIONS: AppNotification[] = [
-  {
-    id: 'notif_init_1',
-    symbol: 'GARAN.IS',
-    title: 'RSI Alarmı Tetiklendi',
-    message: 'GARAN.IS RSI değeri 29.2 seviyesine inerek aşırı satım bölgesine girdi (Hedef: 30.0).',
-    timestamp: new Date(Date.now() - 1000 * 60 * 12).toISOString(),
-    read: false,
-    type: 'ALERT',
-    severity: 'warning',
-    targetValue: 30,
-    currentValue: 29.2
-  },
-  {
-    id: 'notif_init_2',
-    symbol: 'THYAO.IS',
-    title: 'Yüksek Hacimli Para Girişi',
-    message: 'THYAO.IS gün içi %3.8 artışla +₺412M net kurumsal para girişi kaydetti.',
-    timestamp: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
-    read: false,
-    type: 'INFO',
-    severity: 'success'
-  }
-];
+// New users start with no alerts and no notifications (no demo / fabricated entries).
+const DEFAULT_ALERTS: StockAlert[] = [];
+const DEFAULT_NOTIFICATIONS: AppNotification[] = [];
 
 interface AppContextType {
   language: Language;
@@ -158,7 +85,7 @@ interface AppContextType {
   activeTab: AppTab;
   setActiveTab: (tab: AppTab) => void;
   selectedStockSymbol: string;
-  selectStock: (symbol: string) => void;
+  selectStock: (symbol: string, type?: AssetType) => void;
 
   // Multiple Watchlists
   watchlists: WatchlistGroup[];
@@ -178,7 +105,12 @@ interface AppContextType {
   portfolio: PortfolioPosition[];
   tradeHistory: TradeHistoryItem[];
   addPosition: (pos: PortfolioPosition) => void;
-  sellPosition: (symbol: string, sharesToSell: number, sellPrice: number) => { success: boolean; realizedPnl: number; remainingShares: number };
+  sellPosition: (
+    symbol: string,
+    sharesToSell: number,
+    sellPrice: number,
+    date?: string,
+  ) => { success: boolean; realizedPnl: number; remainingShares: number; soldShares: number };
   removePosition: (symbol: string) => void;
   getPosition: (symbol: string) => PortfolioPosition | undefined;
 
@@ -221,16 +153,19 @@ interface AppContextType {
   webPushPermission: NotificationPermission | 'unsupported';
   isWebPushActive: boolean;
 
-  // Formatting helpers
-  formatPrice: (price: number, originalCurrency?: string) => string;
-  formatNumber: (num: number) => string;
+  /** Where the user's portfolio / watchlists / alerts are currently persisted. */
+  syncStatus: SyncStatus;
+
+  // Formatting helpers (always pass the asset's own currency)
+  formatPrice: (price: number | null | undefined, currency?: string | null) => string;
+  formatNumber: (num: number | null | undefined) => string;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 const getTabFromPathname = (pathname: string): AppTab => {
-  const assetPrefixes = ['/fund', '/commodity', '/forex', '/crypto', '/index', '/stock', '/asset', '/fon', '/emtia', '/doviz', '/kripto', '/endeks', '/hisse', '/varlik'];
-  if (assetPrefixes.some(p => pathname.startsWith(p))) return 'stock-detail';
+  if (parseAssetRoute(pathname)) return 'stock-detail';
+  if (pathname === '/ai' || pathname === '/ai-trading') return 'ai';
   if (pathname === '/macro') return 'macro';
   if (pathname === '/funds' || pathname === '/fonlar') return 'funds';
   if (pathname === '/screener' || pathname === '/tarama') return 'screener';
@@ -243,39 +178,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [language, setLanguage] = useState<Language>(() => {
-    return (localStorage.getItem('stockstuck_lang') as Language) || 'tr';
-  });
+  const [language, setLanguage] = useState<Language>(detectInitialLanguage);
+
+  // Set synchronously so the very first API calls already use the right language.
+  setApiLanguage(language);
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
   const [activeTab, setActiveTabState] = useState<AppTab>(() => getTabFromPathname(window.location.pathname));
-  const [selectedStockSymbol, setSelectedStockSymbol] = useState<string>(() => {
-    const path = window.location.pathname;
-    const assetPrefixes = ['/fund/', '/commodity/', '/forex/', '/crypto/', '/index/', '/stock/', '/asset/', '/fon/', '/emtia/', '/doviz/', '/kripto/', '/endeks/', '/hisse/', '/varlik/'];
-    for (const p of assetPrefixes) {
-      if (path.startsWith(p)) {
-        const sym = path.split('/')[2];
-        if (sym) return decodeURIComponent(sym).toUpperCase();
-      }
-    }
-    return 'NVDA';
-  });
+  const [selectedStockSymbol, setSelectedStockSymbol] = useState<string>(() => parseAssetRoute(window.location.pathname)?.symbol || 'NVDA');
 
   // Keep state synchronized with URL (handles direct hits, back/forward buttons)
   useEffect(() => {
     const tab = getTabFromPathname(location.pathname);
     setActiveTabState(tab);
 
-    const assetPrefixes = ['/fund/', '/commodity/', '/forex/', '/crypto/', '/index/', '/stock/', '/asset/', '/fon/', '/emtia/', '/doviz/', '/kripto/', '/endeks/', '/hisse/', '/varlik/'];
-    for (const p of assetPrefixes) {
-      if (location.pathname.startsWith(p)) {
-        const parts = location.pathname.split('/');
-        if (parts[2]) {
-          const decoded = decodeURIComponent(parts[2]).toUpperCase();
-          setSelectedStockSymbol(decoded);
-          break;
-        }
-      }
-    }
+    const route = parseAssetRoute(location.pathname);
+    if (route?.symbol) setSelectedStockSymbol(route.symbol);
   }, [location.pathname]);
 
   const setActiveTab = (tab: AppTab) => {
@@ -303,7 +223,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const toggleIndicator = (key: keyof ChartIndicators) => {
-    setIndicators(prev => {
+    setIndicators((prev) => {
       const updated = { ...prev, [key]: !prev[key] };
       localStorage.setItem('stockstuck_chart_indicators', JSON.stringify(updated));
       return updated;
@@ -314,13 +234,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // MULTIPLE WATCHLISTS STATE (Sanitized against emojis)
   // ==========================================
   const stripEmojis = (str: string) =>
-    str.replace(/[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{27BF}]|[\u{2B50}]|[\u{1F1E0}-\u{1F1FF}]|[\u{1F600}-\u{1F64F}]|[\u{1F680}-\u{1F6FF}]/gu, '').trim();
+    str
+      .replace(
+        /[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{27BF}]|[\u{2B50}]|[\u{1F1E0}-\u{1F1FF}]|[\u{1F600}-\u{1F64F}]|[\u{1F680}-\u{1F6FF}]/gu,
+        '',
+      )
+      .trim();
 
   const [watchlists, setWatchlists] = useState<WatchlistGroup[]>(() => {
     try {
       const cleanGroup = (g: WatchlistGroup): WatchlistGroup => ({
         ...g,
-        name: stripEmojis(g.name) || g.name
+        name: stripEmojis(g.name) || g.name,
       });
 
       const saved = localStorage.getItem('stockstuck_watchlists_groups');
@@ -353,7 +278,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return localStorage.getItem('stockstuck_active_watchlist_id') || 'wl_default';
   });
 
-  const activeWatchlist = watchlists.find(w => w.id === activeWatchlistId) || watchlists[0] || DEFAULT_WATCHLIST_GROUPS[0];
+  const activeWatchlist = watchlists.find((w) => w.id === activeWatchlistId) || watchlists[0] || DEFAULT_WATCHLIST_GROUPS[0];
   const watchlist = activeWatchlist?.symbols || [];
 
   const createWatchlist = (name: string, icon = 'bookmark', initialSymbols: string[] = []): string => {
@@ -366,9 +291,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       icon,
       color: '#3b82f6',
       symbols: initialSymbols,
-      createdAt: new Date().toISOString().split('T')[0]
+      createdAt: new Date().toISOString().split('T')[0],
     };
-    setWatchlists(prev => [...prev, newGroup]);
+    setWatchlists((prev) => [...prev, newGroup]);
     setActiveWatchlistId(newId);
     return newId;
   };
@@ -376,13 +301,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const renameWatchlist = (id: string, newName: string) => {
     const clean = newName.trim();
     if (!clean) return;
-    setWatchlists(prev => prev.map(w => w.id === id ? { ...w, name: clean } : w));
+    setWatchlists((prev) => prev.map((w) => (w.id === id ? { ...w, name: clean } : w)));
   };
 
   const deleteWatchlist = (id: string) => {
-    setWatchlists(prev => {
+    setWatchlists((prev) => {
       if (prev.length <= 1) return prev; // Keep at least one
-      const filtered = prev.filter(w => w.id !== id);
+      const filtered = prev.filter((w) => w.id !== id);
       if (activeWatchlistId === id) {
         setActiveWatchlistId(filtered[0]?.id || 'wl_default');
       }
@@ -394,31 +319,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const sym = symbol.toUpperCase().trim();
     if (!sym) return;
     const listId = targetId || activeWatchlistId;
-    setWatchlists(prev => prev.map(w => {
-      if (w.id === listId) {
-        if (w.symbols.includes(sym)) return w;
-        return { ...w, symbols: [...w.symbols, sym] };
-      }
-      return w;
-    }));
+    setWatchlists((prev) =>
+      prev.map((w) => {
+        if (w.id === listId) {
+          if (w.symbols.includes(sym)) return w;
+          return { ...w, symbols: [...w.symbols, sym] };
+        }
+        return w;
+      }),
+    );
   };
 
   const removeFromWatchlist = (symbol: string, targetId?: string) => {
     const sym = symbol.toUpperCase().trim();
     const listId = targetId || activeWatchlistId;
-    setWatchlists(prev => prev.map(w => {
-      if (w.id === listId) {
-        return { ...w, symbols: w.symbols.filter(s => s !== sym) };
-      }
-      return w;
-    }));
+    setWatchlists((prev) =>
+      prev.map((w) => {
+        if (w.id === listId) {
+          return { ...w, symbols: w.symbols.filter((s) => s !== sym) };
+        }
+        return w;
+      }),
+    );
   };
 
   const toggleWatchlist = (symbol: string, targetId?: string) => {
     const sym = symbol.toUpperCase().trim();
     if (!sym) return;
     const listId = targetId || activeWatchlistId;
-    const targetGroup = watchlists.find(w => w.id === listId) || activeWatchlist;
+    const targetGroup = watchlists.find((w) => w.id === listId) || activeWatchlist;
     if (targetGroup?.symbols.includes(sym)) {
       removeFromWatchlist(sym, listId);
     } else {
@@ -430,7 +359,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const sym = symbol.toUpperCase().trim();
     if (!sym) return false;
     if (targetId) {
-      const g = watchlists.find(w => w.id === targetId);
+      const g = watchlists.find((w) => w.id === targetId);
       return !!g?.symbols.includes(sym);
     }
     // Check if in active watchlist or any watchlist
@@ -444,20 +373,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const saved = localStorage.getItem('stockstuck_alerts');
       if (saved) {
-        const parsed: StockAlert[] = JSON.parse(saved);
-        // Sanitize legacy demo alerts if any had old target prices
-        return parsed.map(a => {
-          if (a.id === 'alert_3' && a.symbol === 'NVDA' && a.targetValue < 240) {
-            return { ...a, targetValue: 260, initialPrice: 225, frequency: 'HOURLY' as const };
-          }
-          if (a.id === 'alert_1' && a.symbol === 'THYAO.IS' && a.targetValue <= 325) {
-            return { ...a, targetValue: 350, initialPrice: 312, frequency: 'ONCE' as const };
-          }
-          if (a.id === 'alert_2' && a.symbol === 'GARAN.IS' && a.targetValue <= 130) {
-            return { ...a, targetValue: 140, initialPrice: 118, frequency: 'DAILY' as const };
-          }
-          return a;
-        });
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed as StockAlert[];
       }
       return DEFAULT_ALERTS;
     } catch {
@@ -468,7 +385,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
     try {
       const saved = localStorage.getItem('stockstuck_notifications');
-      return saved ? JSON.parse(saved) : DEFAULT_NOTIFICATIONS;
+      const parsed = saved ? JSON.parse(saved) : null;
+      return Array.isArray(parsed) ? parsed.slice(0, 200) : DEFAULT_NOTIFICATIONS;
     } catch {
       return DEFAULT_NOTIFICATIONS;
     }
@@ -504,7 +422,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsNotificationsDrawerOpen(true);
   };
 
-  const unreadNotificationsCount = notifications.filter(n => !n.read).length;
+  const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
 
   const dismissToast = () => {
     setActiveToast(null);
@@ -514,8 +432,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // Read through a ref so the alert loop (long-lived closure) sees the current value.
+  const drawerOpenRef = useRef(isNotificationsDrawerOpen);
+  drawerOpenRef.current = isNotificationsDrawerOpen;
+
   const triggerToast = (notif: AppNotification) => {
-    if (isNotificationsDrawerOpen) return;
+    if (drawerOpenRef.current) return;
     setActiveToast(notif);
     if (toastTimeoutRef.current) {
       window.clearTimeout(toastTimeoutRef.current);
@@ -527,22 +449,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addAlert = (alertData: Omit<StockAlert, 'id' | 'createdAt' | 'isActive'>) => {
     const cleanSym = alertData.symbol.trim().toUpperCase();
-    const existingCount = alerts.filter(a => a.symbol.trim().toUpperCase() === cleanSym).length;
-    
+    const existingCount = alerts.filter((a) => a.symbol.trim().toUpperCase() === cleanSym).length;
+
     if (existingCount >= 2) {
       const limitNotif: AppNotification = {
         id: `notif_limit_${Date.now()}`,
         symbol: cleanSym,
         title: language === 'tr' ? 'Maksimum Alarm Sınırı (2/2)' : 'Max Alert Limit (2/2)',
-        message: language === 'tr'
-          ? `${cleanSym} için en fazla 2 alarm oluşturabilirsiniz. Yeni alarm eklemek için mevcut alarmlardan birini silmeli veya düzenlemelisiniz.`
-          : `Maximum 2 alerts allowed for ${cleanSym}. Please delete or edit an existing alert.`,
+        message:
+          language === 'tr'
+            ? `${cleanSym} için en fazla 2 alarm oluşturabilirsiniz. Yeni alarm eklemek için mevcut alarmlardan birini silmeli veya düzenlemelisiniz.`
+            : `Maximum 2 alerts allowed for ${cleanSym}. Please delete or edit an existing alert.`,
         timestamp: new Date().toISOString(),
         read: false,
         type: 'ALERT',
-        severity: 'warning'
+        severity: 'warning',
       };
-      setNotifications(prev => [limitNotif, ...prev]);
+      setNotifications((prev) => [limitNotif, ...prev]);
       triggerToast(limitNotif);
       return;
     }
@@ -555,15 +478,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createdAt: new Date().toISOString(),
       isActive: true,
       frequency: freq,
-      type: alertData.type || 'PRICE_TARGET'
+      type: alertData.type || 'PRICE_TARGET',
     };
-    setAlerts(prev => [newAlert, ...prev]);
+    setAlerts((prev) => [newAlert, ...prev]);
 
     const freqLabels: Record<string, string> = {
       ONCE: language === 'tr' ? 'Tek Seferlik' : 'Once',
       HOURLY: language === 'tr' ? 'Saatte Bir' : 'Hourly',
       DAILY: language === 'tr' ? 'Günlük' : 'Daily',
-      ALWAYS: language === 'tr' ? 'Her Geçişte' : 'Always'
+      ALWAYS: language === 'tr' ? 'Her Geçişte' : 'Always',
     };
     const freqText = freqLabels[freq] || (language === 'tr' ? 'Tek Seferlik' : 'Once');
 
@@ -573,15 +496,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       alertId: newAlert.id,
       symbol: newAlert.symbol,
       title: language === 'tr' ? 'Alarm Kuruldu' : 'Alert Created',
-      message: language === 'tr'
-        ? `${newAlert.symbol} için hedef fiyat ${newAlert.targetValue} (${freqText}) kaydedildi.`
-        : `Alert for ${newAlert.symbol} target price ${newAlert.targetValue} (${freqText}) saved.`,
+      message:
+        language === 'tr'
+          ? `${newAlert.symbol} için hedef fiyat ${newAlert.targetValue} (${freqText}) kaydedildi.`
+          : `Alert for ${newAlert.symbol} target price ${newAlert.targetValue} (${freqText}) saved.`,
       timestamp: new Date().toISOString(),
       read: false,
       type: 'ALERT',
-      severity: 'info'
+      severity: 'info',
     };
-    setNotifications(prev => [confirmNotif, ...prev]);
+    setNotifications((prev) => [confirmNotif, ...prev]);
     triggerToast(confirmNotif);
     playAlertChime('SUCCESS');
   };
@@ -589,35 +513,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateAlert = (id: string, updatedData: Partial<StockAlert>) => {
     if (updatedData.symbol) {
       const cleanSym = updatedData.symbol.trim().toUpperCase();
-      const existingCount = alerts.filter(a => a.id !== id && a.symbol.trim().toUpperCase() === cleanSym).length;
+      const existingCount = alerts.filter((a) => a.id !== id && a.symbol.trim().toUpperCase() === cleanSym).length;
       if (existingCount >= 2) {
         const limitNotif: AppNotification = {
           id: `notif_limit_${Date.now()}`,
           symbol: cleanSym,
           title: language === 'tr' ? 'Maksimum Alarm Sınırı (2/2)' : 'Max Alert Limit (2/2)',
-          message: language === 'tr'
-            ? `${cleanSym} için en fazla 2 alarm oluşturabilirsiniz.`
-            : `Maximum 2 alerts allowed for ${cleanSym}.`,
+          message:
+            language === 'tr' ? `${cleanSym} için en fazla 2 alarm oluşturabilirsiniz.` : `Maximum 2 alerts allowed for ${cleanSym}.`,
           timestamp: new Date().toISOString(),
           read: false,
           type: 'ALERT',
-          severity: 'warning'
+          severity: 'warning',
         };
-        setNotifications(prev => [limitNotif, ...prev]);
+        setNotifications((prev) => [limitNotif, ...prev]);
         triggerToast(limitNotif);
         return;
       }
     }
 
-    setAlerts(prev => prev.map(a => {
-      if (a.id === id) {
-        return {
-          ...a,
-          ...updatedData,
-        };
-      }
-      return a;
-    }));
+    setAlerts((prev) =>
+      prev.map((a) => {
+        if (a.id === id) {
+          return {
+            ...a,
+            ...updatedData,
+          };
+        }
+        return a;
+      }),
+    );
 
     const sym = updatedData.symbol || '';
     const target = updatedData.targetValue;
@@ -626,28 +551,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       alertId: id,
       symbol: sym,
       title: language === 'tr' ? 'Alarm Güncellendi' : 'Alert Updated',
-      message: language === 'tr'
-        ? `${sym ? sym + ' ' : ''}alarmı (Hedef: ${target ?? ''}) başarıyla güncellendi.`
-        : `${sym ? sym + ' ' : ''}alert (Target: ${target ?? ''}) updated successfully.`,
+      message:
+        language === 'tr'
+          ? `${sym ? sym + ' ' : ''}alarmı (Hedef: ${target ?? ''}) başarıyla güncellendi.`
+          : `${sym ? sym + ' ' : ''}alert (Target: ${target ?? ''}) updated successfully.`,
       timestamp: new Date().toISOString(),
       read: false,
       type: 'ALERT',
-      severity: 'info'
+      severity: 'info',
     };
-    setNotifications(prev => [confirmNotif, ...prev]);
+    setNotifications((prev) => [confirmNotif, ...prev]);
     triggerToast(confirmNotif);
   };
 
   const toggleAlert = (id: string) => {
-    setAlerts(prev => prev.map(a => a.id === id ? { ...a, isActive: !a.isActive } : a));
+    setAlerts((prev) => prev.map((a) => (a.id === id ? { ...a, isActive: !a.isActive } : a)));
   };
 
   const deleteAlert = (id: string) => {
-    setAlerts(prev => prev.filter(a => a.id !== id));
+    setAlerts((prev) => prev.filter((a) => a.id !== id));
   };
 
   const deleteNotification = (id: string) => {
-    setNotifications(prev => prev.filter(n => n.id !== id));
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
   };
 
   const clearNotifications = () => {
@@ -655,35 +581,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const markAllNotificationsRead = () => {
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   };
 
   const markNotificationRead = (id: string) => {
-    setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
   };
 
   const [webPushPermission, setWebPushPermission] = useState<NotificationPermission | 'unsupported'>(() => {
     return getWebPushPermission();
   });
 
-  // Initialize Service Worker and Listen for Notification Clicks
+  // Notification clicks from the service worker open the asset page.
+  // selectStock is read through a ref because this listener is registered once.
+  const selectStockRef = useRef<(symbol: string) => void>(() => {});
   useEffect(() => {
     registerServiceWorker();
     setWebPushPermission(getWebPushPermission());
 
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       const handleSwMessage = (event: MessageEvent) => {
-        if (event.data && event.data.type === 'SELECT_STOCK' && event.data.symbol) {
-          setSelectedStockSymbol(event.data.symbol.toUpperCase());
-          setActiveTab('stock-detail');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+        if (event.data?.type === 'SELECT_STOCK' && typeof event.data.symbol === 'string') {
+          selectStockRef.current(event.data.symbol);
         }
       };
-
       navigator.serviceWorker.addEventListener('message', handleSwMessage);
-      return () => {
-        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
-      };
+      return () => navigator.serviceWorker.removeEventListener('message', handleSwMessage);
     }
   }, []);
 
@@ -697,136 +620,121 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const testNotif: AppNotification = {
       id: `test_${Date.now()}`,
       symbol,
-      title: `Web Push & Fiyat Alarmı: ${symbol}`,
-      message: `${symbol} test sinyali başarıyla çalıştı. Web push bildirimleri ve sesli uyarılar aktif.`,
+      title: language === 'tr' ? 'Test bildirimi' : 'Test notification',
+      message:
+        language === 'tr'
+          ? 'Bildirimler, sesli uyarılar ve masaüstü bildirimleri çalışıyor. (Bu bir testtir, fiyat verisi içermez.)'
+          : 'In-app, sound and desktop notifications are working. (This is a test and carries no price data.)',
       timestamp: new Date().toISOString(),
       read: false,
-      type: 'ALERT',
-      severity: 'success',
-      targetValue: 320,
-      currentValue: 324.5
+      type: 'SYSTEM',
+      severity: 'info',
     };
-    setNotifications(prev => [testNotif, ...prev]);
+    setNotifications((prev) => [testNotif, ...prev].slice(0, 200));
     triggerToast(testNotif);
     playAlertChime('ALERT');
-
-    sendWebPushNotification(testNotif.title, {
-      body: testNotif.message,
-      symbol: testNotif.symbol
-    });
+    sendWebPushNotification(testNotif.title, { body: testNotif.message, symbol: testNotif.symbol });
   };
 
   // ==========================================
-  // LIVE ALERT EVALUATION ENGINE (Interval Loop)
+  // LIVE ALERT EVALUATION ENGINE
+  // One interval for the app lifetime; it reads the latest alerts through a ref so editing
+  // an alert does not restart the timer.
   // ==========================================
   const lastTriggerTimesRef = useRef<Record<string, number>>({});
+  const alertsRef = useRef(alerts);
+  alertsRef.current = alerts;
+  const languageRef = useRef(language);
+  languageRef.current = language;
+  const triggerToastRef = useRef(triggerToast);
+  triggerToastRef.current = triggerToast;
 
   useEffect(() => {
+    let cancelled = false;
+    let checking = false;
+
+    const cooldownFor = (frequency?: StockAlert['frequency']) =>
+      frequency === 'HOURLY' ? 3_600_000 : frequency === 'DAILY' ? 86_400_000 : frequency === 'ALWAYS' ? 300_000 : 60_000;
+
     const checkAlerts = async () => {
-      const activeAlerts = alerts.filter(a => a.isActive);
-      if (activeAlerts.length === 0) return;
+      if (checking) return;
+      checking = true;
+      try {
+        for (const alert of alertsRef.current.filter((a) => a.isActive)) {
+          if (cancelled) return;
+          const last = Math.max(
+            lastTriggerTimesRef.current[alert.id] || 0,
+            alert.lastTriggered ? new Date(alert.lastTriggered).getTime() : 0,
+          );
+          if (Date.now() - last < cooldownFor(alert.frequency)) continue;
 
-      for (const alert of activeAlerts) {
-        try {
-          // Determine cooldown based on frequency
-          let cooldownMs = 60 * 1000; // Default 1 min
-          if (alert.frequency === 'HOURLY') cooldownMs = 60 * 60 * 1000;
-          else if (alert.frequency === 'DAILY') cooldownMs = 24 * 60 * 60 * 1000;
-          else if (alert.frequency === 'ALWAYS') cooldownMs = 5 * 60 * 1000;
-
-          const lastMemory = lastTriggerTimesRef.current[alert.id] || 0;
-          const lastPersisted = alert.lastTriggered ? new Date(alert.lastTriggered).getTime() : 0;
-          const lastTriggerTime = Math.max(lastMemory, lastPersisted);
-
-          if (Date.now() - lastTriggerTime < cooldownMs) {
+          let quote;
+          try {
+            quote = await api.getStockQuote(alert.symbol);
+          } catch (err) {
+            console.warn('Alert evaluation error:', alert.symbol, err);
             continue;
           }
+          if (!quote || !Number.isFinite(quote.price) || quote.stale) continue;
 
-          const quote = await api.getStockQuote(alert.symbol);
-          if (!quote || !quote.price) continue;
+          const tr = languageRef.current === 'tr';
+          const cur = quote.currency || alert.currency || inferCurrency(alert.symbol);
+          const fmt = (v: number) => formatPriceUtil(v, cur);
+          // Direction is fixed when the alert is created: crossing up or crossing down.
+          const goingUp =
+            alert.type === 'PRICE_BELOW'
+              ? false
+              : alert.type === 'PRICE_ABOVE'
+                ? true
+                : alert.initialPrice !== undefined
+                  ? alert.initialPrice <= alert.targetValue
+                  : true;
+          const hit = goingUp ? quote.price >= alert.targetValue : quote.price <= alert.targetValue;
+          if (!hit) continue;
 
-          let isTriggered = false;
-          let triggerMsg = '';
-          let severity: 'success' | 'warning' | 'info' | 'error' = 'success';
+          lastTriggerTimesRef.current[alert.id] = Date.now();
+          const nowIso = new Date().toISOString();
+          setAlerts((prev) =>
+            prev.map((a) =>
+              a.id === alert.id ? { ...a, lastTriggered: nowIso, isActive: alert.frequency === 'ONCE' ? false : a.isActive } : a,
+            ),
+          );
 
-          const isTRY = alert.symbol.endsWith('.IS');
-          const currencySymbol = isTRY ? '₺' : '$';
-
-          if (alert.initialPrice) {
-            if (alert.initialPrice < alert.targetValue && quote.price >= alert.targetValue) {
-              isTriggered = true;
-              triggerMsg = `${alert.symbol} hedef fiyata ulaştı! Fiyat ${currencySymbol}${quote.price} seviyesine çıkarak ${currencySymbol}${alert.targetValue} hedefini gördü.`;
-              severity = 'success';
-            } else if (alert.initialPrice > alert.targetValue && quote.price <= alert.targetValue) {
-              isTriggered = true;
-              triggerMsg = `${alert.symbol} hedef fiyata indi! Fiyat ${currencySymbol}${quote.price} seviyesine gerileyerek ${currencySymbol}${alert.targetValue} hedefini gördü.`;
-              severity = 'warning';
-            } else if (alert.initialPrice === alert.targetValue && quote.price === alert.targetValue) {
-              isTriggered = true;
-              triggerMsg = `${alert.symbol} hedef seviyesi ${currencySymbol}${alert.targetValue} değerinde!`;
-              severity = 'info';
-            }
-          } else {
-            // Standard target check
-            if (alert.type === 'PRICE_BELOW' ? quote.price <= alert.targetValue : quote.price >= alert.targetValue) {
-              isTriggered = true;
-              triggerMsg = `${alert.symbol} fiyatı ${currencySymbol}${quote.price} seviyesine ulaşarak hedef ${currencySymbol}${alert.targetValue} değerini gördü!`;
-              severity = 'success';
-            }
-          }
-
-          if (isTriggered) {
-            lastTriggerTimesRef.current[alert.id] = Date.now();
-
-            // If frequency is ONCE, deactivate alert
-            if (alert.frequency === 'ONCE') {
-              setAlerts(prev => prev.map(a => a.id === alert.id ? { ...a, isActive: false, lastTriggered: new Date().toISOString() } : a));
-            } else {
-              setAlerts(prev => prev.map(a => a.id === alert.id ? { ...a, lastTriggered: new Date().toISOString() } : a));
-            }
-
-            const newNotif: AppNotification = {
-              id: `trig_${alert.id}_${Date.now()}`,
-              alertId: alert.id,
-              symbol: alert.symbol,
-              title: `Hedef Fiyat Alarmı: ${alert.symbol}`,
-              message: triggerMsg,
-              timestamp: new Date().toISOString(),
-              read: false,
-              type: 'ALERT',
-              severity,
-              targetValue: alert.targetValue,
-              currentValue: quote.price
-            };
-
-            setNotifications(prev => [newNotif, ...prev]);
-            triggerToast(newNotif);
-
-            if (alert.soundEnabled) {
-              playAlertChime(severity === 'warning' ? 'WARNING' : 'ALERT');
-            }
-
-            // Trigger Web Push Notification
-            sendWebPushNotification(newNotif.title, {
-              body: newNotif.message,
-              symbol: newNotif.symbol
-            });
-          }
-        } catch (err) {
-          console.warn('Alert evaluation error:', alert.symbol, err);
+          const severity: AppNotification['severity'] = goingUp ? 'success' : 'warning';
+          const message = tr
+            ? `${alert.symbol} ${goingUp ? 'yükselerek' : 'gerileyerek'} ${fmt(alert.targetValue)} hedefine ulaştı. Güncel fiyat: ${fmt(quote.price)}.`
+            : `${alert.symbol} ${goingUp ? 'rose to' : 'fell to'} the ${fmt(alert.targetValue)} target. Current price: ${fmt(quote.price)}.`;
+          const newNotif: AppNotification = {
+            id: `trig_${alert.id}_${Date.now()}`,
+            alertId: alert.id,
+            symbol: alert.symbol,
+            title: tr ? `Fiyat Alarmı: ${alert.symbol}` : `Price Alert: ${alert.symbol}`,
+            message,
+            timestamp: nowIso,
+            read: false,
+            type: 'ALERT',
+            severity,
+            targetValue: alert.targetValue,
+            currentValue: quote.price,
+          };
+          setNotifications((prev) => [newNotif, ...prev].slice(0, 200));
+          triggerToastRef.current(newNotif);
+          if (alert.soundEnabled) playAlertChime(goingUp ? 'ALERT' : 'WARNING');
+          sendWebPushNotification(newNotif.title, { body: newNotif.message, symbol: newNotif.symbol });
         }
+      } finally {
+        checking = false;
       }
     };
 
-    // Initial check after 3 seconds, then every 20 seconds
-    const initialTimer = setTimeout(checkAlerts, 3000);
-    const interval = setInterval(checkAlerts, 20000);
-
+    const initialTimer = window.setTimeout(checkAlerts, 3000);
+    const interval = window.setInterval(checkAlerts, 20000);
     return () => {
-      clearTimeout(initialTimer);
-      clearInterval(interval);
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
     };
-  }, [alerts]);
+  }, []);
 
   // ==========================================
   // PORTFOLIO STATE (Clean initial slate)
@@ -872,16 +780,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addCompareStock = (symbol: string) => {
     const clean = symbol.trim().toUpperCase();
     if (!clean) return;
-    setCompareSymbols(prev => {
+    setCompareSymbols((prev) => {
       let next: string[];
       if (prev.includes(clean)) {
-        next = [clean, ...prev.filter(s => s !== clean)];
+        next = [clean, ...prev.filter((s) => s !== clean)];
       } else {
         next = [clean, ...prev].slice(0, 5);
       }
       try {
         localStorage.setItem('stockstuck_compare_symbols', JSON.stringify(next));
-      } catch {}
+      } catch {
+        // storage full or unavailable: keep the in-memory list
+      }
       return next;
     });
     setActiveTab('compare');
@@ -897,14 +807,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localStorage.setItem('stockstuck_active_watchlist_id', activeWatchlistId);
   }, [activeWatchlistId]);
-
-  useEffect(() => {
-    localStorage.setItem('stockstuck_alerts', JSON.stringify(alerts));
-  }, [alerts]);
-
-  useEffect(() => {
-    localStorage.setItem('stockstuck_notifications', JSON.stringify(notifications));
-  }, [notifications]);
 
   useEffect(() => {
     localStorage.setItem('stockstuck_compare_symbols', JSON.stringify(compareSymbols));
@@ -926,40 +828,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('stockstuck_trades', JSON.stringify(tradeHistory));
   }, [tradeHistory]);
 
-  const selectStock = (symbol: string) => {
+  // Mirror the user's own data to the API server (localStorage stays as the offline cache).
+  const syncStatus = useServerSync(
+    { portfolio, trades: tradeHistory, watchlists, alerts },
+    { portfolio: setPortfolio, trades: setTradeHistory, watchlists: setWatchlists, alerts: setAlerts },
+  );
+
+  const selectStock = (symbol: string, type?: AssetType) => {
     const clean = symbol.toUpperCase();
     setSelectedStockSymbol(clean);
     setActiveTabState('stock-detail');
-    navigate(getAssetUrl(clean));
+    navigate(getAssetUrl(clean, type));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+  selectStockRef.current = selectStock;
+
+  const newId = (prefix: string) => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   const getPosition = (symbol: string): PortfolioPosition | undefined => {
     const s = symbol.toUpperCase();
-    return portfolio.find(p => p.symbol.toUpperCase() === s || p.symbol.toUpperCase().replace('.IS', '') === s.replace('.IS', ''));
+    // Exact match first; then tolerate a missing ".IS" suffix from older stored data.
+    return (
+      portfolio.find((p) => p.symbol.toUpperCase() === s) ||
+      portfolio.find((p) => p.symbol.toUpperCase().replace(/.IS$/, '') === s.replace(/.IS$/, ''))
+    );
   };
 
   const addPosition = (pos: PortfolioPosition) => {
     const rawShares = Number(pos.shares);
     if (isNaN(rawShares) || rawShares <= 0) return;
 
-    setPortfolio(prev => {
-      const idx = prev.findIndex(p => p.symbol.toUpperCase() === pos.symbol.toUpperCase());
+    setPortfolio((prev) => {
+      const target = pos.symbol.toUpperCase();
+      const strip = (x: string) => x.toUpperCase().replace(/.IS$/, '');
+      let idx = prev.findIndex((p) => p.symbol.toUpperCase() === target);
+      if (idx < 0) idx = prev.findIndex((p) => strip(p.symbol) === strip(target));
       if (idx >= 0) {
         const existing = prev[idx];
         const totalShares = Number((existing.shares + rawShares).toFixed(6));
-        const newAvg = ((existing.shares * existing.avgBuyPrice) + (rawShares * pos.avgBuyPrice)) / totalShares;
+        const newAvg = (existing.shares * existing.avgBuyPrice + rawShares * pos.avgBuyPrice) / totalShares;
         const updated = [...prev];
-        updated[idx] = { ...existing, shares: totalShares, avgBuyPrice: Number(newAvg.toFixed(4)) };
+        // Upgrade older rows (e.g. "THYAO") to the canonical symbol and currency.
+        updated[idx] = {
+          ...existing,
+          symbol: pos.symbol.toUpperCase(),
+          currency: pos.currency || existing.currency,
+          shares: totalShares,
+          avgBuyPrice: Number(newAvg.toFixed(6)),
+        };
         return updated;
       }
       return [...prev, { ...pos, shares: Number(rawShares.toFixed(6)) }];
     });
 
     // Record trade history
-    setTradeHistory(prev => [
+    setTradeHistory((prev) => [
       {
-        id: Date.now().toString(),
+        id: newId('trade'),
         symbol: pos.symbol.toUpperCase(),
         type: 'BUY',
         shares: Number(rawShares.toFixed(6)),
@@ -971,22 +896,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ]);
   };
 
-  const sellPosition = (symbol: string, sharesToSell: number, sellPrice: number): { success: boolean; realizedPnl: number; remainingShares: number } => {
+  const sellPosition = (
+    symbol: string,
+    sharesToSell: number,
+    sellPrice: number,
+    date?: string,
+  ): { success: boolean; realizedPnl: number; remainingShares: number; soldShares: number } => {
     const pos = getPosition(symbol);
     const numSell = Number(sharesToSell);
-    if (!pos || isNaN(numSell) || numSell <= 0) {
-      return { success: false, realizedPnl: 0, remainingShares: 0 };
+    if (!pos || !Number.isFinite(numSell) || numSell <= 0 || !Number.isFinite(sellPrice) || sellPrice <= 0) {
+      return { success: false, realizedPnl: 0, remainingShares: pos?.shares ?? 0, soldShares: 0 };
     }
 
     const actualSellShares = Math.min(numSell, pos.shares);
     const realizedPnl = (sellPrice - pos.avgBuyPrice) * actualSellShares;
     const remainingShares = Number((pos.shares - actualSellShares).toFixed(6));
 
-    setPortfolio(prev => {
+    setPortfolio((prev) => {
       if (remainingShares <= 0.0000001) {
-        return prev.filter(p => p.symbol.toUpperCase() !== pos.symbol.toUpperCase());
+        return prev.filter((p) => p.symbol.toUpperCase() !== pos.symbol.toUpperCase());
       }
-      return prev.map(p => {
+      return prev.map((p) => {
         if (p.symbol.toUpperCase() === pos.symbol.toUpperCase()) {
           return { ...p, shares: remainingShares };
         }
@@ -995,52 +925,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     // Record trade history
-    setTradeHistory(prev => [
+    setTradeHistory((prev) => [
       {
-        id: Date.now().toString(),
+        id: newId('trade'),
         symbol: pos.symbol.toUpperCase(),
         type: 'SELL',
         shares: Number(actualSellShares.toFixed(6)),
         price: sellPrice,
-        date: new Date().toISOString().split('T')[0],
+        date: date || new Date().toISOString().split('T')[0],
         realizedPnl: Number(realizedPnl.toFixed(2)),
         currency: pos.currency,
       },
       ...prev,
     ]);
 
-    return { success: true, realizedPnl: Number(realizedPnl.toFixed(2)), remainingShares };
+    return { success: true, realizedPnl: Number(realizedPnl.toFixed(2)), remainingShares, soldShares: actualSellShares };
   };
 
+  /** Deletes a position record entirely (data-entry correction), including its trade history. */
   const removePosition = (symbol: string) => {
-    setPortfolio(prev => prev.filter(p => p.symbol.toUpperCase() !== symbol.toUpperCase()));
+    const s = symbol.toUpperCase();
+    setPortfolio((prev) => prev.filter((p) => p.symbol.toUpperCase() !== s));
+    setTradeHistory((prev) => prev.filter((t) => t.symbol.toUpperCase() !== s));
   };
 
-  const formatPrice = (price: number, originalCurrency?: string): string => {
-    if (price === undefined || price === null || isNaN(price)) return '-';
-    const isTRY = originalCurrency === 'TRY' || selectedStockSymbol.endsWith('.IS');
-    
-    // Automatically detect extended precision (e.g. TEFAS NAV 2.912217, Forex, sub-10 assets)
-    const priceStr = price.toString();
-    const fracLength = priceStr.includes('.') ? priceStr.split('.')[1].length : 0;
-    const maxDigits = (price < 10 && fracLength > 2) ? Math.min(6, fracLength) : (fracLength > 2 ? Math.min(4, fracLength) : 2);
-    const minDigits = Math.min(2, maxDigits);
-
-    if (isTRY) {
-      return `₺${price.toLocaleString('tr-TR', { minimumFractionDigits: minDigits, maximumFractionDigits: maxDigits })}`;
-    } else {
-      return `$${price.toLocaleString('en-US', { minimumFractionDigits: minDigits, maximumFractionDigits: maxDigits })}`;
-    }
-  };
-
-  const formatNumber = (num: number): string => {
-    if (!num || isNaN(num)) return '-';
-    if (num >= 1e12) return (num / 1e12).toFixed(2) + (language === 'tr' ? ' Trilyon' : 'T');
-    if (num >= 1e9) return (num / 1e9).toFixed(2) + (language === 'tr' ? ' Milyar' : 'B');
-    if (num >= 1e6) return (num / 1e6).toFixed(2) + (language === 'tr' ? ' Milyon' : 'M');
-    if (num >= 1e3) return (num / 1e3).toFixed(1) + 'K';
-    return num.toLocaleString();
-  };
+  const formatPrice = (price: number | null | undefined, currency?: string | null): string => formatPriceUtil(price, currency);
+  const formatNumber = (num: number | null | undefined): string => formatCompact(num, language);
 
   return (
     <AppContext.Provider
@@ -1106,6 +1016,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         requestDesktopNotificationPermission,
         webPushPermission,
         isWebPushActive: webPushPermission === 'granted',
+        syncStatus,
 
         formatPrice,
         formatNumber,

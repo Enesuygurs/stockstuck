@@ -1,117 +1,216 @@
 /**
- * StockStuck Semantic Asset Routing & Categorization Engine
- * Automatically classifies assets to dedicated semantic English URL paths:
- * - Funds & ETFs -> /fund/:symbol
- * - Commodities & Precious Metals -> /commodity/:symbol
- * - Forex & Currencies -> /forex/:symbol
- * - Crypto Assets -> /crypto/:symbol
- * - Market Indices -> /index/:symbol
- * - Equities / Stocks -> /stock/:symbol
+ * Asset routing. Mirrors server/services/assets.js so links, API calls and stored
+ * symbols agree on what a symbol is.
+ *
+ *   /stock/:symbol   equities (BIST `.IS` and global)
+ *   /fund/:symbol    TEFAS funds (`/fund/AFT` -> API symbol `AFT.IS`) and ETFs
+ *   /commodity, /forex, /crypto, /index
  */
+import type { AssetType } from '../types/stock';
 
-export type AssetTypeCategory = 'fund' | 'commodity' | 'forex' | 'crypto' | 'index' | 'stock';
+export type AssetTypeCategory = AssetType;
 
-const KNOWN_COMMODITIES = new Set([
-  'GRAM_ALTIN', 'GRAM_GUMUS', 'GC=F', 'SI=F', 'CL=F', 'BZ=F', 'HG=F', 'PL=F',
-  'GLD', 'IAU', 'SLV', 'GDX', 'USO', 'UNG', 'DBA'
-]);
+const TEFAS_SYMBOL = /^[A-Z0-9]{3}\.IS$/;
+const BARE_THREE = /^[A-Z0-9]{3}$/;
 
-const KNOWN_INDICES = new Set([
-  'XU100', 'XU030', 'XUTUM', 'XBANK', 'XUSIN',
-  '^GSPC', '^IXIC', '^DJI', '^RUT', '^FTSE', '^GDAXI', '^N225'
-]);
+const KNOWN_INDICES = new Set(['XU100.IS', 'XU030.IS', 'XUTUM.IS', 'XBANK.IS', 'XUSIN.IS']);
 
 const KNOWN_ETFS = new Set([
-  'SPY', 'QQQ', 'VOO', 'VTI', 'IVV', 'DIA', 'IWM', 'VT', 'SCHD', 'JEPI', 'JEPQ',
-  'VEA', 'VWO', 'EEM', 'TQQQ', 'SQQQ', 'SOXL', 'SOXS', 'NVDL', 'TSLL', 'SMH',
-  'SOXX', 'XLK', 'VGT', 'XLF', 'XLE', 'XLV', 'XLI', 'XLU', 'ARKK', 'BOTZ',
-  'AIQ', 'KWEB', 'URNM', 'VNQ', 'IBIT', 'FBTC', 'ARKB', 'BITO', 'ETHA', 'TLT',
-  'BND', 'HYG', 'GLDTR', 'USDTR', 'ZPX10'
+  'SPY',
+  'QQQ',
+  'VOO',
+  'VTI',
+  'IVV',
+  'DIA',
+  'IWM',
+  'VT',
+  'SCHD',
+  'JEPI',
+  'JEPQ',
+  'VEA',
+  'VWO',
+  'EEM',
+  'TQQQ',
+  'SQQQ',
+  'SOXL',
+  'SOXS',
+  'NVDL',
+  'TSLL',
+  'SMH',
+  'SOXX',
+  'XLK',
+  'VGT',
+  'XLF',
+  'XLE',
+  'XLV',
+  'XLI',
+  'XLU',
+  'ARKK',
+  'BOTZ',
+  'AIQ',
+  'KWEB',
+  'URNM',
+  'VNQ',
+  'IBIT',
+  'FBTC',
+  'ARKB',
+  'BITO',
+  'ETHA',
+  'GLD',
+  'IAU',
+  'SLV',
+  'GDX',
+  'USO',
+  'TLT',
+  'BND',
+  'HYG',
+  'GLDTR.IS',
+  'USDTR.IS',
+  'ZPX30.IS',
 ]);
 
-const KNOWN_US_STOCKS = new Set([
-  'AAPL', 'NVDA', 'MSFT', 'AMZN', 'GOOGL', 'META', 'TSLA', 'AMD', 'INTC', 'NFLX',
-  'QCOM', 'AVGO', 'CSCO', 'ADBE', 'CRM', 'TXN', 'PYPL', 'INTU', 'AMAT', 'MU',
-  'ARM', 'PANW', 'SNPS', 'CDNS', 'CRWD', 'JPM', 'BAC', 'WFC', 'C', 'GS', 'MS',
-  'BLK', 'AXP', 'V', 'MA', 'PFE', 'JNJ', 'UNH', 'ABBV', 'MRK', 'LLY', 'TMO',
-  'DHR', 'BMY', 'AMGN', 'XOM', 'CVX', 'COP', 'SLB', 'EOG', 'OXY', 'CAT', 'GE',
-  'HON', 'UNP', 'BA', 'LMT', 'RTX', 'DE', 'PG', 'KO', 'PEP', 'COST', 'WMT',
-  'MCD', 'NKE', 'SBUX', 'DIS', 'ORCL', 'IBM', 'NOW', 'UBER', 'ABNB', 'PLTR'
+/** 3-letter US tickers the app knows about (so they are not mistaken for TEFAS codes). */
+const KNOWN_US_THREE = new Set([
+  'AMD',
+  'ARM',
+  'JPM',
+  'BAC',
+  'LLY',
+  'UNH',
+  'JNJ',
+  'PFE',
+  'XOM',
+  'CVX',
+  'CAT',
+  'WMT',
+  'MCD',
+  'NKE',
+  'DIS',
+  'CRM',
+  'IBM',
+  'TSM',
+  'DAL',
+  'UAL',
+  'LMT',
+  'NIO',
+  'WDC',
+  'STX',
+  'HPE',
+  'COP',
+  'SLB',
+  'EOG',
+  'OXY',
+  'HON',
+  'UNP',
+  'RTX',
+  'BMY',
+  'MRK',
+  'TMO',
+  'DHR',
+  'AXP',
+  'BLK',
+  'TXN',
+  'ADI',
+  'MU',
+  'GE',
+  'BA',
+  'KO',
+  'PG',
+  'MA',
+  'GS',
+  'MS',
+  'V',
+  'C',
 ]);
 
-export function getAssetType(symbol: string): AssetTypeCategory {
-  if (!symbol) return 'stock';
-  const symUpper = symbol.toUpperCase().trim();
-  const clean = symUpper.replace('.IS', '').trim();
+const ROUTE_PREFIX_TYPES: Record<string, AssetType | undefined> = {
+  stock: 'stock',
+  hisse: 'stock',
+  fund: 'fund',
+  fon: 'fund',
+  commodity: 'commodity',
+  emtia: 'commodity',
+  forex: 'forex',
+  doviz: 'forex',
+  crypto: 'crypto',
+  kripto: 'crypto',
+  index: 'index',
+  endeks: 'index',
+  asset: undefined,
+  varlik: undefined,
+};
 
-  // 1. Precious Metals & Commodities
-  if (KNOWN_COMMODITIES.has(symUpper) || KNOWN_COMMODITIES.has(clean)) {
-    return 'commodity';
-  }
+export const ASSET_ROUTE_PREFIXES = Object.keys(ROUTE_PREFIX_TYPES);
 
-  // 2. Forex & Currencies
-  if (symUpper.includes('=X') || ['USDTRY', 'EURTRY', 'EURUSD', 'GBPTRY', 'USDJPY', 'GBPUSD', 'USDCHF'].includes(clean)) {
-    return 'forex';
-  }
-
-  // 3. Cryptocurrencies
-  if (symUpper.includes('-USD') || symUpper.includes('-EUR') || symUpper.includes('-TRY') || ['BTC', 'ETH', 'SOL', 'XRP', 'AVAX', 'DOGE', 'BNB', 'ADA'].includes(clean)) {
-    return 'crypto';
-  }
-
-  // 4. Market Indices
-  if (symUpper.startsWith('^') || KNOWN_INDICES.has(symUpper) || KNOWN_INDICES.has(clean)) {
-    return 'index';
-  }
-
-  // 5. Mutual Funds & ETFs
-  if (KNOWN_ETFS.has(clean) || ['GLDTR', 'USDTR', 'ZPX10'].includes(clean)) {
-    return 'fund';
-  }
-  // 3-letter Turkish funds (excluding known US stocks & currencies)
-  if (clean.length === 3 && /^[A-Z0-9]{3}$/.test(clean)) {
-    if (!KNOWN_US_STOCKS.has(clean) && !['USD', 'EUR', 'GBP', 'TRY', 'CAD', 'CHF', 'JPY'].includes(clean)) {
-      return 'fund';
-    }
-  }
-
-  // 6. Default to Equities / Stocks (BIST or Global)
+export function getAssetType(symbol: string, hint?: AssetType): AssetType {
+  if (hint) return hint;
+  const s = (symbol || '').toUpperCase().trim();
+  if (!s) return 'stock';
+  if (TEFAS_SYMBOL.test(s) || KNOWN_ETFS.has(s)) return 'fund';
+  if (s.startsWith('GRAM_') || s.endsWith('=F')) return 'commodity';
+  if (s.endsWith('=X')) return 'forex';
+  if (/-(USD|EUR|TRY)$/.test(s)) return 'crypto';
+  if (s.startsWith('^') || KNOWN_INDICES.has(s) || s === 'DX-Y.NYB') return 'index';
+  // Bare 3-letter codes that are not known US tickers are treated as TEFAS fund codes.
+  if (BARE_THREE.test(s) && !KNOWN_US_THREE.has(s)) return 'fund';
   return 'stock';
 }
 
-export function getAssetRoutePrefix(category: AssetTypeCategory): string {
-  switch (category) {
-    case 'fund': return 'fund';
-    case 'commodity': return 'commodity';
-    case 'forex': return 'forex';
-    case 'crypto': return 'crypto';
-    case 'index': return 'index';
-    case 'stock':
-    default: return 'stock';
+/** Symbol to send to the API for a route like /fund/AFT. */
+export function toApiSymbol(symbol: string, type?: AssetType): string {
+  const s = (symbol || '').toUpperCase().trim();
+  if (type === 'fund' && BARE_THREE.test(s)) return `${s}.IS`;
+  return s;
+}
+
+/** Symbol shown in URLs and badges (`AFT.IS` -> `AFT`). */
+export function displaySymbol(symbol: string): string {
+  return symbol.replace(/\.IS$/i, '');
+}
+
+export function getAssetUrl(symbol: string, hint?: AssetType): string {
+  const s = (symbol || '').toUpperCase().trim();
+  const type = getAssetType(s, hint);
+  const urlSymbol = TEFAS_SYMBOL.test(s) ? s.replace('.IS', '') : s;
+  return `/${type}/${encodeURIComponent(urlSymbol)}`;
+}
+
+/** Parses `/fund/AFT`, `/hisse/THYAO.IS`, ... into the route type and the API symbol. */
+export function parseAssetRoute(pathname: string): { type?: AssetType; symbol: string } | null {
+  const parts = pathname.split('/').filter(Boolean);
+  if (parts.length < 2 || !(parts[0] in ROUTE_PREFIX_TYPES)) return null;
+  const type = ROUTE_PREFIX_TYPES[parts[0]];
+  let raw: string;
+  try {
+    raw = decodeURIComponent(parts[1]);
+  } catch {
+    raw = parts[1];
   }
+  return { type, symbol: toApiSymbol(raw, type) };
 }
 
-export function getAssetUrl(symbol: string): string {
-  const category = getAssetType(symbol);
-  const prefix = getAssetRoutePrefix(category);
-  return `/${prefix}/${encodeURIComponent(symbol)}`;
-}
-
-export function getAssetCategoryLabel(symbol: string, language: 'tr' | 'en' = 'tr'): { category: AssetTypeCategory; label: string } {
-  const category = getAssetType(symbol);
+export function getAssetCategoryLabel(
+  symbol: string,
+  language: 'tr' | 'en' = 'tr',
+  hint?: AssetType,
+): { category: AssetType; label: string } {
+  const category = getAssetType(symbol, hint);
+  const tr = language === 'tr';
   switch (category) {
     case 'fund':
-      return { category, label: language === 'tr' ? 'Yatırım Fonları & ETF' : 'Funds & ETFs' };
+      return { category, label: tr ? 'Yatırım Fonları & ETF' : 'Funds & ETFs' };
     case 'commodity':
-      return { category, label: language === 'tr' ? 'Değerli Maden & Emtia' : 'Commodities' };
+      return { category, label: tr ? 'Değerli Maden & Emtia' : 'Commodities' };
     case 'forex':
-      return { category, label: language === 'tr' ? 'Döviz & Kurlar' : 'Currencies & Forex' };
+      return { category, label: tr ? 'Döviz & Kurlar' : 'Currencies & Forex' };
     case 'crypto':
-      return { category, label: language === 'tr' ? 'Kripto Varlıklar' : 'Crypto Assets' };
+      return { category, label: tr ? 'Kripto Varlıklar' : 'Crypto Assets' };
     case 'index':
-      return { category, label: language === 'tr' ? 'Piyasa Endeksleri' : 'Market Indices' };
-    case 'stock':
+      return { category, label: tr ? 'Piyasa Endeksleri' : 'Market Indices' };
     default:
-      return { category, label: symbol.endsWith('.IS') ? (language === 'tr' ? 'BIST Hisseleri' : 'BIST Equities') : (language === 'tr' ? 'Global Hisseler' : 'Global Equities') };
+      return {
+        category,
+        label: symbol.endsWith('.IS') ? (tr ? 'BIST Hisseleri' : 'BIST Equities') : tr ? 'Global Hisseler' : 'Global Equities',
+      };
   }
 }

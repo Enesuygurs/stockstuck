@@ -1,13 +1,29 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
-import { api } from '../../services/api';
+import { api, isAbortError } from '../../services/api';
+import { formatPercent, formatPrice } from '../../utils/format';
 import { StockQuote, Candle } from '../../types/stock';
 import { Plus, X, Scale, LineChart, Table, Layers, ArrowUpRight } from 'lucide-react';
+import { useT, type Language } from '../../i18n';
+import common from '../../i18n/locales/common';
+import messages from '../../i18n/locales/compare';
 
 const COLORS = ['#10b981', '#38bdf8', '#f59e0b', '#a855f7', '#f43f5e'];
 
+/** Plot-area insets of the canvas, shared by drawing and mouse hit-testing. */
+const CHART_PADDING = { top: 25, right: 65, bottom: 35, left: 15 } as const;
+
+/**
+ * Timeline points are UTC-midnight day keys, so they are formatted in UTC: otherwise
+ * viewers west of UTC would see every date shifted back by one day.
+ */
+const formatDayKey = (seconds: number, language: Language, opts: Intl.DateTimeFormatOptions) =>
+  new Date(seconds * 1000).toLocaleDateString(language, { ...opts, timeZone: 'UTC' });
+
 export const CompareView: React.FC = () => {
   const { language, formatNumber, selectStock, compareSymbols, setCompareSymbols } = useApp();
+  const t = useT(messages);
+  const tc = useT(common);
   const [inputSymbol, setInputSymbol] = useState('');
   const [quotes, setQuotes] = useState<Record<string, StockQuote>>({});
   const [charts, setCharts] = useState<Record<string, Candle[]>>({});
@@ -16,59 +32,72 @@ export const CompareView: React.FC = () => {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // The chart box is always mounted (the canvas only after loading), so it is the element observed for size.
+  const chartBoxRef = useRef<HTMLDivElement | null>(null);
+  const [chartBoxSize, setChartBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
-  const fetchCompareData = async () => {
-    setLoading(true);
-    const quoteMap: Record<string, StockQuote> = {};
-    const chartMap: Record<string, Candle[]> = {};
-
-    const range = timeframe === '1M' ? '1mo' : timeframe === '6M' ? '6mo' : '1y';
-
-    await Promise.all(
-      compareSymbols.map(async (sym) => {
-        try {
-          const q = await api.getStockQuote(sym);
-          quoteMap[sym] = q;
-          const c = await api.getChartData(sym, range, '1d');
-          if (c && c.candles && c.candles.length > 0) {
-            chartMap[sym] = c.candles;
-          }
-        } catch (e) {
-          console.warn('Compare fetch error for', sym, e);
-        }
-      })
-    );
-
-    setQuotes(quoteMap);
-    setCharts(chartMap);
-    setLoading(false);
-  };
+  const [addError, setAddError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchCompareData();
+    // Abort on every change so a slow response for an old range/symbol set can't overwrite newer data.
+    const ctrl = new AbortController();
+    const range = timeframe === '1M' ? '1mo' : timeframe === '6M' ? '6mo' : '1y';
+    setLoading(true);
+    (async () => {
+      const quoteMap: Record<string, StockQuote> = {};
+      const chartMap: Record<string, Candle[]> = {};
+      await Promise.all(
+        compareSymbols.map(async (sym) => {
+          try {
+            const [q, c] = await Promise.all([
+              api.getStockQuote(sym, { signal: ctrl.signal }),
+              api.getChartData(sym, range, '1d', { signal: ctrl.signal }),
+            ]);
+            quoteMap[sym] = q;
+            if (c.candles.length > 0) chartMap[sym] = c.candles;
+          } catch (e) {
+            if (!isAbortError(e)) console.warn('Compare fetch error for', sym, e);
+          }
+        }),
+      );
+      if (ctrl.signal.aborted) return;
+      setQuotes(quoteMap);
+      setCharts(chartMap);
+      setLoading(false);
+    })();
+    return () => ctrl.abort();
   }, [compareSymbols, timeframe]);
 
-  const addSymbol = (sym: string) => {
+  const addSymbol = async (sym: string) => {
     const clean = sym.trim().toUpperCase();
-    if (clean && !compareSymbols.includes(clean) && compareSymbols.length < 5) {
-      setCompareSymbols([...compareSymbols, clean]);
+    setAddError(null);
+    if (!clean || compareSymbols.length >= 5) return;
+    try {
+      // Validate and use the server's canonical symbol (e.g. THYAO -> THYAO.IS).
+      const q = await api.getStockQuote(clean);
+      if (!compareSymbols.includes(q.symbol)) setCompareSymbols([...compareSymbols, q.symbol]);
       setInputSymbol('');
+    } catch (err) {
+      setAddError((err as Error).message);
     }
   };
 
   const removeSymbol = (sym: string) => {
     if (compareSymbols.length > 1) {
-      setCompareSymbols(compareSymbols.filter(s => s !== sym));
+      setCompareSymbols(compareSymbols.filter((s) => s !== sym));
     }
   };
 
   // Build a true Unified Date Timeline for perfect synchronization across US and BIST stocks
   const unifiedData = useMemo(() => {
-    // 1. Gather all unique timestamps across all stocks
+    // Key every candle by its UTC calendar day: BIST and US daily bars carry different
+    // session-open times, so raw timestamps would create two x-points per day.
+    const dayKey = (t: number) => Math.floor(Date.parse(new Date(t * 1000).toISOString().slice(0, 10) + 'T00:00:00Z') / 1000);
+
+    // 1. Gather all unique days across all stocks
     const timestampSet = new Set<number>();
     compareSymbols.forEach((sym) => {
-      const list = charts[sym] || [];
-      list.forEach(c => timestampSet.add(c.time));
+      (charts[sym] || []).forEach((c) => timestampSet.add(dayKey(c.time)));
     });
 
     const timestamps = Array.from(timestampSet).sort((a, b) => a - b);
@@ -76,12 +105,11 @@ export const CompareView: React.FC = () => {
       return { timestamps: [], series: [], minPct: -5, maxPct: 5 };
     }
 
-    // 2. Build map of time -> close for each stock
+    // 2. Build map of day -> close for each stock (the last bar of a day wins)
     const stockPriceMaps: Record<string, Map<number, number>> = {};
     compareSymbols.forEach((sym) => {
-      const list = charts[sym] || [];
       const map = new Map<number, number>();
-      list.forEach(c => map.set(c.time, c.close));
+      (charts[sym] || []).forEach((c) => map.set(dayKey(c.time), c.close));
       stockPriceMaps[sym] = map;
     });
 
@@ -97,7 +125,7 @@ export const CompareView: React.FC = () => {
       let lastPrice = basePrice;
       const normalizedPoints: { time: number; pct: number; price: number }[] = [];
 
-      timestamps.forEach(t => {
+      timestamps.forEach((t) => {
         if (map.has(t)) {
           lastPrice = map.get(t)!;
         }
@@ -117,12 +145,25 @@ export const CompareView: React.FC = () => {
       };
     });
 
-    const range = (maxPct - minPct) || 1;
+    const range = maxPct - minPct || 1;
     minPct -= range * 0.1;
     maxPct += range * 0.1;
 
     return { timestamps, series, minPct, maxPct };
   }, [charts, compareSymbols]);
+
+  // Redraw the canvas whenever its box changes size (window resize, sidebar toggle, device rotation).
+  useEffect(() => {
+    const box = chartBoxRef.current;
+    if (!box) return;
+    const observer = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (!r) return;
+      setChartBoxSize((prev) => (prev.w === r.width && prev.h === r.height ? prev : { w: r.width, h: r.height }));
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
 
   // Canvas Drawing
   useEffect(() => {
@@ -139,7 +180,7 @@ export const CompareView: React.FC = () => {
 
     const width = rect.width;
     const height = rect.height;
-    const padding = { top: 25, right: 65, bottom: 35, left: 15 };
+    const padding = CHART_PADDING;
 
     ctx.fillStyle = '#0c1018';
     ctx.fillRect(0, 0, width, height);
@@ -200,7 +241,7 @@ export const CompareView: React.FC = () => {
 
     for (let i = 0; i < timestamps.length; i += dateStep) {
       const x = getX(i);
-      const dateStr = new Date(timestamps[i] * 1000).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
+      const dateStr = formatDayKey(timestamps[i], language, { day: 'numeric', month: 'short' });
       ctx.fillText(dateStr, x, height - 10);
     }
 
@@ -249,8 +290,7 @@ export const CompareView: React.FC = () => {
         }
       });
     }
-
-  }, [unifiedData, hoverIndex]);
+  }, [unifiedData, hoverIndex, language, chartBoxSize]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -260,35 +300,29 @@ export const CompareView: React.FC = () => {
     if (timestamps.length < 2) return;
 
     const rect = canvas.getBoundingClientRect();
-    const paddingLeft = 15;
-    const paddingRight = 65;
-    const chartW = rect.width - paddingLeft - paddingRight;
+    const chartW = rect.width - CHART_PADDING.left - CHART_PADDING.right;
 
-    const x = e.clientX - rect.left - paddingLeft;
+    const x = e.clientX - rect.left - CHART_PADDING.left;
     const ratio = Math.max(0, Math.min(1, x / chartW));
     const idx = Math.round(ratio * (timestamps.length - 1));
 
     setHoverIndex(idx);
   };
 
-  const activeDateString = hoverIndex !== null && unifiedData.timestamps[hoverIndex]
-    ? new Date(unifiedData.timestamps[hoverIndex] * 1000).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })
-    : null;
+  const activeDateString =
+    hoverIndex !== null && unifiedData.timestamps[hoverIndex]
+      ? formatDayKey(unifiedData.timestamps[hoverIndex], language, { day: 'numeric', month: 'long', year: 'numeric' })
+      : null;
 
   return (
     <div className="w-full max-w-[1720px] mx-auto px-4 sm:px-6 py-6 flex flex-col gap-5">
-      
       {/* Top Header */}
       <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5 bg-[#101520] px-5 py-3.5 rounded-2xl shadow-lg">
         <div className="flex items-center gap-3">
           <Scale className="w-6 h-6 text-emerald-400 shrink-0" />
           <div className="flex flex-col justify-center">
-            <h1 className="text-lg sm:text-xl font-black text-white tracking-tight leading-none">
-              {language === 'tr' ? 'Varlık Karşılaştırma Laboratuvarı' : 'Asset Comparison Lab'}
-            </h1>
-            <p className="text-xs text-slate-400 mt-1 leading-tight">
-              {language === 'tr' ? 'Hisse, fon ve tüm varlıkların normalize getiri eğrilerini ortak zaman ekseninde karşılaştırın' : 'Compare normalized return curves of stocks, funds, and assets on a unified timeline'}
-            </p>
+            <h1 className="text-lg sm:text-xl font-black text-white tracking-tight leading-none">{t('title')}</h1>
+            <p className="text-xs text-slate-400 mt-1 leading-tight">{t('subtitle')}</p>
           </div>
         </div>
 
@@ -313,11 +347,11 @@ export const CompareView: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 text-xs text-slate-400 font-bold uppercase tracking-wider mr-1">
             <Layers className="w-3.5 h-3.5 text-slate-400" />
-            <span>{language === 'tr' ? 'Varlıklar:' : 'Assets:'}</span>
+            <span>{t('assets')}</span>
           </div>
 
           {compareSymbols.map((sym, idx) => {
-            const seriesItem = unifiedData.series.find(s => s.symbol === sym);
+            const seriesItem = unifiedData.series.find((s) => s.symbol === sym);
             const isPos = seriesItem ? seriesItem.totalReturnPct >= 0 : true;
 
             return (
@@ -333,7 +367,7 @@ export const CompareView: React.FC = () => {
                   }
                 }}
                 className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#141b27] hover:bg-[#182130] hover:border-emerald-500/40 border border-transparent transition shadow-xs group cursor-pointer"
-                title={`${sym} detay sayfasına git`}
+                title={t('openDetail', { symbol: sym })}
               >
                 <span
                   className="w-2.5 h-2.5 rounded-full shrink-0 group-hover:scale-125 transition-transform"
@@ -345,7 +379,8 @@ export const CompareView: React.FC = () => {
                 </span>
                 {seriesItem && (
                   <span className={`font-mono font-bold text-xs ${isPos ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    {isPos ? '+' : ''}{seriesItem.totalReturnPct.toFixed(2)}%
+                    {isPos ? '+' : ''}
+                    {seriesItem.totalReturnPct.toFixed(2)}%
                   </span>
                 )}
                 {compareSymbols.length > 1 && (
@@ -356,7 +391,7 @@ export const CompareView: React.FC = () => {
                       removeSymbol(sym);
                     }}
                     className="text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 p-0.5 rounded transition ml-0.5"
-                    title={language === 'tr' ? 'Karşılaştırmadan Kaldır' : 'Remove'}
+                    title={t('remove')}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -379,37 +414,37 @@ export const CompareView: React.FC = () => {
               type="text"
               value={inputSymbol}
               onChange={(e) => setInputSymbol(e.target.value)}
-              placeholder={language === 'tr' ? 'Sembol / Kod (Hisse, Fon)' : 'Symbol / Ticker'}
-              title={language === 'tr' ? 'Hisse, fon veya varlık sembolü girin (Örn: THYAO, THF, NVDA)' : 'Enter stock, fund or asset symbol (e.g. THYAO, THF, NVDA)'}
+              placeholder={t('inputPlaceholder')}
+              title={t('inputTitle')}
               className="bg-[#141b27] hover:bg-[#182130] focus:bg-[#1c273a] rounded-xl px-3.5 py-1.5 text-xs text-white placeholder-slate-400 placeholder:font-normal placeholder:font-sans outline-none w-60 sm:w-64 font-mono font-semibold uppercase transition-all"
             />
-            <button type="submit" className="p-2 bg-[#141b27] hover:bg-[#1f293d] text-slate-300 hover:text-white rounded-xl transition" title={language === 'tr' ? 'Listeye Ekle' : 'Add to List'}>
+            <button
+              type="submit"
+              className="p-2 bg-[#141b27] hover:bg-[#1f293d] text-slate-300 hover:text-white rounded-xl transition"
+              title={t('addToList')}
+            >
               <Plus className="w-3.5 h-3.5" />
             </button>
+            {addError && <span className="text-[11px] text-amber-300">{addError}</span>}
           </form>
         )}
       </div>
 
       {/* Chart Section */}
       <div className="bg-[#101520] rounded-2xl p-5 flex flex-col gap-3 shadow-lg">
-        
         {/* HUD Info Bar on Hover */}
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm pb-3">
           <div className="flex items-center gap-2">
             <LineChart className="w-5 h-5 text-sky-400 shrink-0" />
-            <span className="font-bold text-white">Normalize Getiri (%)</span>
-            <span className="text-xs font-mono text-slate-400">Başlangıç = 0.0%</span>
+            <span className="font-bold text-white">{t('normalizedReturn')}</span>
+            <span className="text-xs font-mono text-slate-400">{t('baseline')}</span>
           </div>
 
           <div className="flex items-center gap-4 text-xs font-mono">
             {activeDateString ? (
-              <span className="text-slate-300 font-bold bg-[#141b27] px-2.5 py-1 rounded-lg">
-                {activeDateString}
-              </span>
+              <span className="text-slate-300 font-bold bg-[#141b27] px-2.5 py-1 rounded-lg">{activeDateString}</span>
             ) : (
-              <span className="text-slate-400 font-sans">
-                Grafiğin üzerine gelerek tarihe göre getiri farklarını inceleyebilirsiniz.
-              </span>
+              <span className="text-slate-400 font-sans">{t('hoverHint')}</span>
             )}
           </div>
         </div>
@@ -433,9 +468,12 @@ export const CompareView: React.FC = () => {
                     }
                   }}
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0e1420] hover:bg-[#182130] hover:border-emerald-500/40 border border-transparent transition cursor-pointer group"
-                  title={`${s.symbol} detay sayfasına git`}
+                  title={t('openDetail', { symbol: s.symbol })}
                 >
-                  <span className="w-2 h-2 rounded-full shrink-0 group-hover:scale-125 transition-transform" style={{ backgroundColor: s.color }} />
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0 group-hover:scale-125 transition-transform"
+                    style={{ backgroundColor: s.color }}
+                  />
                   <span className="font-bold text-white group-hover:text-emerald-400 transition-colors flex items-center gap-0.5">
                     {s.symbol}:
                     <ArrowUpRight className="w-2.5 h-2.5 opacity-40 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all text-slate-400 group-hover:text-emerald-400" />
@@ -450,11 +488,9 @@ export const CompareView: React.FC = () => {
         )}
 
         {/* Canvas */}
-        <div className="relative w-full h-[440px] bg-[#0c1018] rounded-xl overflow-hidden">
+        <div ref={chartBoxRef} className="relative w-full h-[440px] bg-[#0c1018] rounded-xl overflow-hidden">
           {loading ? (
-            <div className="w-full h-full flex items-center justify-center text-slate-400 text-sm">
-              Grafikler senkronize ediliyor...
-            </div>
+            <div className="w-full h-full flex items-center justify-center text-slate-400 text-sm">{t('syncing')}</div>
           ) : (
             <canvas
               ref={canvasRef}
@@ -470,24 +506,25 @@ export const CompareView: React.FC = () => {
       <div className="bg-[#101520] rounded-2xl overflow-hidden shadow-lg">
         <div className="p-4 sm:p-5 bg-[#0e131d] flex items-center gap-2.5">
           <Table className="w-5 h-5 text-emerald-400 shrink-0" />
-          <h3 className="font-bold text-base text-white">
-            Detaylı Finansal Metrik Karşılaştırması
-          </h3>
+          <h3 className="font-bold text-base text-white">{t('metricsTitle')}</h3>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm font-mono">
             <thead className="bg-[#0e131d] text-slate-300 text-xs uppercase font-bold select-none">
               <tr>
-                <th className="py-4 px-5 font-sans">Finansal Metrik</th>
+                <th className="py-4 px-5 font-sans">{t('colMetric')}</th>
                 {compareSymbols.map((sym, idx) => (
                   <th key={sym} className="py-4 px-5 font-bold">
                     <button
                       type="button"
                       onClick={() => selectStock(sym)}
                       className="inline-flex items-center gap-2 cursor-pointer group hover:text-emerald-400 transition-colors text-left"
-                      title={`${sym} detay sayfasına git`}
+                      title={t('openDetail', { symbol: sym })}
                     >
-                      <span className="w-2.5 h-2.5 rounded-full shrink-0 group-hover:scale-125 transition-transform" style={{ backgroundColor: COLORS[idx % COLORS.length] }} />
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 group-hover:scale-125 transition-transform"
+                        style={{ backgroundColor: COLORS[idx % COLORS.length] }}
+                      />
                       <span className="text-white font-mono group-hover:text-emerald-400 transition-colors flex items-center gap-1">
                         {sym}
                         <ArrowUpRight className="w-3 h-3 opacity-40 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all text-slate-400 group-hover:text-emerald-400" />
@@ -500,9 +537,9 @@ export const CompareView: React.FC = () => {
 
             <tbody className="divide-y divide-white/[0.04]">
               <tr>
-                <td className="py-4 px-5 text-slate-300 font-sans font-medium">Dönem Getirisi ({timeframe})</td>
+                <td className="py-4 px-5 text-slate-300 font-sans font-medium">{t('periodReturn', { timeframe })}</td>
                 {compareSymbols.map((sym) => {
-                  const s = unifiedData.series.find(item => item.symbol === sym);
+                  const s = unifiedData.series.find((item) => item.symbol === sym);
                   const isPos = s ? s.totalReturnPct >= 0 : true;
                   return (
                     <td key={sym} className={`py-4 px-5 font-black text-base ${isPos ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -513,33 +550,32 @@ export const CompareView: React.FC = () => {
               </tr>
 
               <tr>
-                <td className="py-4 px-5 text-slate-300 font-sans font-medium">Anlık Fiyat</td>
+                <td className="py-4 px-5 text-slate-300 font-sans font-medium">{t('lastPrice')}</td>
                 {compareSymbols.map((sym) => {
                   const q = quotes[sym];
-                  const isBist = sym.endsWith('.IS');
                   return (
                     <td key={sym} className="py-4 px-5 font-bold text-white text-base">
-                      {q ? `${isBist ? '₺' : '$'}${q.price.toFixed(2)}` : '-'}
+                      {q ? formatPrice(q.price, q.currency, { isFund: q.pricingType === 'DAILY_NAV' }) : '-'}
                     </td>
                   );
                 })}
               </tr>
 
               <tr>
-                <td className="py-4 px-5 text-slate-300 font-sans font-medium">Günlük Değişim %</td>
+                <td className="py-4 px-5 text-slate-300 font-sans font-medium">{t('dailyChangePct')}</td>
                 {compareSymbols.map((sym) => {
                   const q = quotes[sym];
-                  const isPos = q ? q.changePercent >= 0 : true;
+                  const isPos = (q?.changePercent ?? 0) >= 0;
                   return (
                     <td key={sym} className={`py-4 px-5 font-bold ${isPos ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {q ? `${isPos ? '+' : ''}${q.changePercent.toFixed(2)}%` : '-'}
+                      {q ? formatPercent(q.changePercent) : '-'}
                     </td>
                   );
                 })}
               </tr>
 
               <tr>
-                <td className="py-4 px-5 text-slate-300 font-sans font-medium">Piyasa Değeri</td>
+                <td className="py-4 px-5 text-slate-300 font-sans font-medium">{tc('marketCap')}</td>
                 {compareSymbols.map((sym) => {
                   const q = quotes[sym];
                   return (
@@ -551,12 +587,14 @@ export const CompareView: React.FC = () => {
               </tr>
 
               <tr>
-                <td className="py-4 px-5 text-slate-300 font-sans font-medium">52 Haftalık Aralık</td>
+                <td className="py-4 px-5 text-slate-300 font-sans font-medium">{tc('yearRange')}</td>
                 {compareSymbols.map((sym) => {
                   const q = quotes[sym];
                   return (
                     <td key={sym} className="py-4 px-5 text-slate-200">
-                      {q ? `${q.fiftyTwoWeekLow} - ${q.fiftyTwoWeekHigh}` : '-'}
+                      {q && q.fiftyTwoWeekLow !== null && q.fiftyTwoWeekHigh !== null
+                        ? `${formatPrice(q.fiftyTwoWeekLow, q.currency)} - ${formatPrice(q.fiftyTwoWeekHigh, q.currency)}`
+                        : '-'}
                     </td>
                   );
                 })}
@@ -565,7 +603,6 @@ export const CompareView: React.FC = () => {
           </table>
         </div>
       </div>
-
     </div>
   );
 };

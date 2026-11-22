@@ -11,7 +11,11 @@ body {
   margin: 0;
   background-color: #0b0e14;
   color: #f1f5f9;
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-family:
+    'Inter',
+    system-ui,
+    -apple-system,
+    sans-serif;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   line-height: 1.5;
@@ -82,18 +86,20 @@ body {
 }
 
 /* Hide HTML5 number input increment/decrement spinners */
-input[type="number"]::-webkit-inner-spin-button,
-input[type="number"]::-webkit-outer-spin-button {
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
-input[type="number"] {
+input[type='number'] {
   -moz-appearance: textfield;
   appearance: textfield;
 }
 
 /* Global input focus & border reset */
-input, select, textarea {
+input,
+select,
+textarea {
   outline: none !important;
   box-shadow: none !important;
   border: none !important;
@@ -128,4 +134,3 @@ input, select, textarea {
 .animate-drawer-backdrop {
   animation: drawerBackdropFade 0.22s ease-out forwards;
 }
-
