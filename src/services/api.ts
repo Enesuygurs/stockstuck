@@ -29,6 +29,8 @@ export function setApiLanguage(language: 'tr' | 'en') {
 
 /** Error carrying the server's message and HTTP status. */
 export class ApiError extends Error {
+  /** True when the response did not come from the API itself (e.g. the dev proxy while the server restarts). */
+  transient = false;
   constructor(
     message: string,
     public status: number,
@@ -46,7 +48,32 @@ interface RequestOptions {
   body?: unknown;
 }
 
-async function request<T = any>(path: string, { signal, method = 'GET', body }: RequestOptions = {}): Promise<T> {
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const id = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(id);
+      reject(new DOMException('Aborted', 'AbortError'));
+    });
+  });
+
+/**
+ * GET requests are retried once when the API server is briefly unreachable (starting or
+ * restarting in development: the Vite proxy answers with a connection error or a 5xx without
+ * a JSON body). Writes are never retried.
+ */
+async function request<T = any>(path: string, opts: RequestOptions = {}): Promise<T> {
+  try {
+    return await requestOnce<T>(path, opts);
+  } catch (err) {
+    const transient = err instanceof TypeError || (err instanceof ApiError && err.transient);
+    if ((opts.method ?? 'GET') !== 'GET' || !transient || opts.signal?.aborted) throw err;
+    await sleep(1200, opts.signal);
+    return requestOnce<T>(path, opts);
+  }
+}
+
+async function requestOnce<T = any>(path: string, { signal, method = 'GET', body }: RequestOptions = {}): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     signal,
@@ -63,10 +90,13 @@ async function request<T = any>(path: string, { signal, method = 'GET', body }: 
     // non-JSON (proxy error page etc.)
   }
   if (!res.ok || json?.success === false) {
-    throw new ApiError(
+    const err = new ApiError(
       json?.error || (apiLanguage === 'tr' ? `İstek başarısız (${res.status})` : `Request failed (${res.status})`),
       res.status,
     );
+    // No JSON body on a 5xx means the proxy answered, not our API (server not up yet).
+    err.transient = json === null && res.status >= 500;
+    throw err;
   }
   return json as T;
 }

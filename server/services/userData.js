@@ -1,7 +1,7 @@
 /**
  * Server-side storage for the user's own data (portfolio, trade history, watchlists, alerts),
  * so it survives clearing the browser and is shared across devices that use this server.
- * Stored as JSON in server/data/runtime/user-data.json (git-ignored).
+ * Stored as JSON in .data/user-data.json (git-ignored).
  */
 import { loadJson, saveJson } from '../ai/store.js';
 import { appError } from '../lib/http.js';

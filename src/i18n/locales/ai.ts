@@ -19,7 +19,7 @@ export default defineMessages(
 
     // trader: status & controls
     demoBanner:
-      'DEMO PARA: Trader gerçek emir göndermez ve hiçbir aracı kuruma bağlı değildir. Sunucu açık kaldığı sürece çalışır; durum server/data/runtime/ altında saklanır.',
+      'DEMO PARA: Trader gerçek emir göndermez ve hiçbir aracı kuruma bağlı değildir. Sunucu açık kaldığı sürece çalışır; durum .data/ altında saklanır.',
     statusRunning: 'ÇALIŞIYOR',
     statusStopped: 'DURDURULDU',
     live: 'Canlı',
@@ -166,7 +166,7 @@ export default defineMessages(
     llmOff: 'off',
 
     demoBanner:
-      'DEMO MONEY: the trader never sends real orders and is not connected to any broker. It runs while the server is up; state is stored under server/data/runtime/.',
+      'DEMO MONEY: the trader never sends real orders and is not connected to any broker. It runs while the server is up; state is stored under .data/.',
     statusRunning: 'RUNNING',
     statusStopped: 'STOPPED',
     live: 'Live',

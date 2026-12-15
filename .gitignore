@@ -53,4 +53,5 @@ Thumbs.db
 # Temp Files
 temp/
 # Paper-trading bot state (local runtime data)
+.data/
 server/data/runtime/

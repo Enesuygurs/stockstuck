@@ -5,7 +5,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  { ignores: ['dist/**', 'node_modules/**', 'temp/**', 'server/data/runtime/**', 'coverage/**'] },
+  { ignores: ['dist/**', 'node_modules/**', 'temp/**', '.data/**', 'server/data/runtime/**', 'coverage/**'] },
 
   // React client (TypeScript)
   {

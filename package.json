@@ -4,8 +4,8 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -n \"API,VITE\" -c \"bgBlue.bold,bgGreen.bold\" \"node --watch server/server.js\" \"vite\"",
-    "dev:server": "node --watch server/server.js",
+    "dev": "concurrently -n \"API,VITE\" -c \"bgBlue.bold,bgGreen.bold\" \"node --watch-path=server server/server.js\" \"vite\"",
+    "dev:server": "node --watch-path=server server/server.js",
     "dev:client": "vite",
     "build": "tsc && vite build",
     "start": "node server/server.js",

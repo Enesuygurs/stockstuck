@@ -10,7 +10,7 @@ type Setters = Record<SyncKey, (value: any[]) => void>;
 const KEYS: SyncKey[] = ['portfolio', 'trades', 'watchlists', 'alerts'];
 
 /**
- * Keeps the user's collections in sync with the API server (server/data/runtime/user-data.json).
+ * Keeps the user's collections in sync with the API server (.data/user-data.json).
  *
  * - On start the server copy wins when it exists (so another browser sees the same data);
  *   when the server has nothing yet, the local (localStorage) copy is uploaded once.

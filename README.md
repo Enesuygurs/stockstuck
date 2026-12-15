@@ -10,7 +10,7 @@ A market dashboard for Borsa Istanbul stocks, TEFAS funds, forex, commodities, c
 - **Funds:** all TEFAS investment funds are searchable; a curated list is shown with live NAVs and official returns.
 - **Screener and compare:** filter assets, and compare several of them side by side.
 - **Macro view:** currencies, commodities, crypto, rates and a converter.
-- **Portfolio:** track your own positions. Portfolio, trade history, watchlists and alerts are saved on the API server (`server/data/runtime/user-data.json`) and cached in the browser, so clearing the browser does not lose them.
+- **Portfolio:** track your own positions. Portfolio, trade history, watchlists and alerts are saved on the API server (`.data/user-data.json`) and cached in the browser, so clearing the browser does not lose them.
 - **AI Trading** (`/ai`): see below.
 - **Search and notifications:** quick symbol search, price alerts, in-app notifications and optional browser push notifications.
 - **Turkish and English:** the interface is available in both languages (it follows the browser language until you pick one). Pages are also available under Turkish paths (`/hisse/:symbol`, `/fonlar`, `/portfoy`, …).
